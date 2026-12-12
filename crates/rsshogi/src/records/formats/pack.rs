@@ -470,12 +470,14 @@ pub fn record_from_game(game: &PackGame) -> Result<Record, PackError> {
             return Err(PackError::InvalidMove { index, raw });
         }
         let mv = ply.mv.to_move();
-        if !position.is_legal_move(mv) {
-            return Err(PackError::IllegalMove { index, raw, sfen: position.to_sfen(None) });
-        }
+        let mv32 = position.move32_from_move(mv);
+        position.try_apply_move32(mv32).map_err(|_| PackError::IllegalMove {
+            index,
+            raw,
+            sfen: position.to_sfen(None),
+        })?;
         let node = record.append_move(parent, MoveEntry::new(mv))?;
         record.node_mut(node)?.set_eval(Some(Eval::from_raw(ply.eval)));
-        position.apply_move(mv);
         parent = node;
     }
     record.set_main_terminal(special_for(game.result, game.end_reason))?;
@@ -501,12 +503,14 @@ pub fn game_from_record(record: &Record) -> Result<PackGame, PackError> {
         if !valid_move(raw) {
             return Err(PackError::InvalidMove { index, raw });
         }
-        if !position.is_legal_move(mv) {
-            return Err(PackError::IllegalMove { index, raw, sfen: position.to_sfen(None) });
-        }
+        let mv32 = position.move32_from_move(mv);
+        position.try_apply_move32(mv32).map_err(|_| PackError::IllegalMove {
+            index,
+            raw,
+            sfen: position.to_sfen(None),
+        })?;
         let eval = clamp_pack_eval(node.eval().ok_or(PackError::MissingEval(index))?.raw());
         plies.push(PackPly { mv: mv.to_apery(), eval });
-        position.apply_move(mv);
     }
     let terminal = record.main_terminal().ok_or(PackError::MissingTerminal)?;
     let result = result_to_game(terminal.result()).ok_or(PackError::MissingTerminal)?;

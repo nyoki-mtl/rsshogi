@@ -771,59 +771,26 @@ impl Position {
             return MOVE_NONE;
         }
 
-        // 条件3と4: 持点計算と駒数カウント
-        let hand = self.hand(us);
-        let mut points: i32 = 0;
-
-        // 持ち駒の点数計算（点数のみ、駒数は敵陣の駒だけ）
-        let hand_pieces = [
-            (HandPiece::ROOK, PieceType::ROOK, 5),
-            (HandPiece::BISHOP, PieceType::BISHOP, 5),
-            (HandPiece::GOLD, PieceType::GOLD, 1),
-            (HandPiece::SILVER, PieceType::SILVER, 1),
-            (HandPiece::KNIGHT, PieceType::KNIGHT, 1),
-            (HandPiece::LANCE, PieceType::LANCE, 1),
-            (HandPiece::PAWN, PieceType::PAWN, 1),
-        ];
-
-        for (hand_piece, _, value) in hand_pieces {
-            let count = i32::try_from(hand.count(hand_piece)).expect("hand count fits in i32");
-            points += count * value;
-            // 持ち駒は点数に加算するが、駒数には加算しない
-        }
-
-        // 盤上の敵陣三段目以内の駒をカウント（玉を除く）
-        // 先手（BLACK）の敵陣 = 後手の陣地1-3段目 = rank 0-2（内部表現）
-        // 後手（WHITE）の敵陣 = 先手の陣地1-3段目 = rank 6-8（内部表現）
-        let enemy_camp_mask = match us {
-            Color::BLACK => {
-                // 後手の1-3段目（rank 0-2）
-                Bitboard::rank_mask(Rank::new(0))
-                    | Bitboard::rank_mask(Rank::new(1))
-                    | Bitboard::rank_mask(Rank::new(2))
-            }
-            Color::WHITE => {
-                // 先手の1-3段目（rank 6-8）
-                Bitboard::rank_mask(Rank::new(6))
-                    | Bitboard::rank_mask(Rank::new(7))
-                    | Bitboard::rank_mask(Rank::new(8))
-            }
-        };
-
-        let our_pieces_in_camp = self.bitboards().color_pieces(us) & enemy_camp_mask;
-        let p1 = i32::try_from(our_pieces_in_camp.count()).expect("camp piece count fits in i32");
-        if p1 < 11 {
+        // 玉を含めて敵陣に11枚必要。駒数が足りなければ持点の計算を省く。
+        let boards = self.bitboards();
+        let camp = boards.color_pieces(us) & Bitboard::promotion_zone(us);
+        let pieces = i32::try_from(camp.count()).expect("camp piece count fits in i32");
+        if pieces < 11 {
             return MOVE_NONE;
         }
 
-        let majors_in_camp = (self.bitboards().pieces_for(PieceType::BISHOP, us)
-            | self.bitboards().pieces_for(PieceType::HORSE, us)
-            | self.bitboards().pieces_for(PieceType::ROOK, us)
-            | self.bitboards().pieces_for(PieceType::DRAGON, us))
-            & enemy_camp_mask;
-        let p2 = i32::try_from(majors_in_camp.count()).expect("camp major count fits in i32");
-
-        points += p1 + p2 * 4 - 1;
+        let majors = camp & (boards.bishop_horse() | boards.rook_dragon());
+        let major_count = i32::try_from(majors.count()).expect("camp major count fits in i32");
+        let hand = self.hand(us);
+        let hand_points = hand.count(HandPiece::PAWN)
+            + hand.count(HandPiece::LANCE)
+            + hand.count(HandPiece::KNIGHT)
+            + hand.count(HandPiece::SILVER)
+            + hand.count(HandPiece::GOLD)
+            + 5 * (hand.count(HandPiece::BISHOP) + hand.count(HandPiece::ROOK));
+        let points = pieces - 1
+            + 4 * major_count
+            + i32::try_from(hand_points).expect("hand points fit in i32");
 
         let required_points = self.entering_king_point[us.to_index()];
         if points >= required_points { MOVE_WIN } else { MOVE_NONE }

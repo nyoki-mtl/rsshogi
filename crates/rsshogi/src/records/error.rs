@@ -32,7 +32,7 @@ pub enum RecordError {
     #[error("child index {index} is out of range for parent {parent}")]
     InvalidChildIndex { parent: usize, index: usize },
 
-    /// エディタの現在局面でその手が非合法。
+    /// 現在局面でその手が非合法、または手数などの制約で適用できない。
     #[error("illegal move at current editor position")]
     IllegalMove,
 }

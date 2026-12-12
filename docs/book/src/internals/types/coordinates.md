@@ -63,7 +63,9 @@ let raw = file.raw() * 9 + rank.raw();
 この配置により、同一の筋に属する 9 マス（一段目〜九段目）は必ず連続した 9 個の整数インデックス（`file * 9 .. file * 9 + 9`）を占める。
 将棋では歩や香車の前進、および二歩の検査がすべて「筋」単位で行われるため、File-major 順序を採用することで縦方向のビット操作と筋単位のマスク処理が最小の命令数で実行できる。
 
-また、盤面の 180 度回転（後手視点への変換）は `Square::inverse(self)` によって `Square(80 - self.0)` の減算 1 回で計算され、左右反転は `Square::horizontal_flip(self)` によって `(8 - file) * 9 + rank` で計算される。
+盤上のマスを 180 度回転する `Square::flip()` は `80 - raw`、筋を左右反転する `Square::mirror_file()` は `(8 - file) * 9 + rank` で座標を求める。
+どちらの変換も `Square::NONE` をそのまま返す。
+`Square::NONE.to_usi()` は `"none"` を返し、`Square::from_usi("none")` で元の値に戻せる。
 
 ### 盤面上の視覚的なマッピング
 

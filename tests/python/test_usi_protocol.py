@@ -24,6 +24,14 @@ def test_parse_info_mate_score_and_string() -> None:
     assert string_info.string == "ready ok"
 
 
+@pytest.mark.parametrize("text", ["mate +", "mate -", "mate 3", "mate -3"])
+def test_mate_score_roundtrip(text: str) -> None:
+    score = rs.usi.parse_info(f"info score {text}").score
+    assert score is not None
+    assert score.to_string() == text
+    assert rs.usi.parse_info(f"info score {score.to_string()}").score == score
+
+
 def test_parse_bestmove_special_moves_and_ponder() -> None:
     best = rs.usi.parse_bestmove("bestmove resign")
     assert best.bestmove == rs.core.Move.MOVE_RESIGN

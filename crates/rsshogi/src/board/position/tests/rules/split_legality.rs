@@ -2,6 +2,25 @@ use super::helpers::move_from_usi;
 use crate::types::Move;
 
 #[test]
+fn expanding_raw_moves_preserves_legality() {
+    for sfen in [
+        crate::board::STARTPOS_SFEN,
+        "4k4/9/1N7/9/9/9/9/9/4K4 b PR 1",
+        "4k4/9/9/9/9/9/1n7/9/4K4 w pr 1",
+    ] {
+        let pos = crate::board::position_from_sfen(sfen).unwrap();
+        for raw in 0..=u16::MAX {
+            let mv = Move::from_raw(raw);
+            assert_eq!(
+                pos.is_legal_move32(pos.move32_from_move(mv)),
+                pos.is_legal_move(mv),
+                "{sfen}, raw={raw:#06x}"
+            );
+        }
+    }
+}
+
+#[test]
 fn test_pseudo_legal_knight_promotion_boundaries() {
     let cases = [
         ("4k4/9/1N7/9/9/9/9/9/4K4 b - 1", "8c7a", false),

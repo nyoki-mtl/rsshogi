@@ -239,10 +239,10 @@ fn build_jkf_line(
             .mv()
             .ok_or_else(|| JkfError::InvalidMove("variation node missing move".to_string()))?;
         let mv16 = mv_record.mv();
-        if !pos.is_legal_move(mv16) {
-            return Err(JkfError::InvalidMove("illegal variation move".to_string()));
-        }
         let pos_before = pos.clone();
+        let mv32 = pos.move32_from_move(mv16);
+        pos.try_apply_move32(mv32)
+            .map_err(|_| JkfError::InvalidMove("illegal variation move".to_string()))?;
         let last_to_before = last_to;
         let elapsed = node.time_ms().unwrap_or(0);
         if pos_before.turn() == Color::BLACK {
@@ -274,7 +274,6 @@ fn build_jkf_line(
             }
         }
         out.push(entry);
-        pos.apply_move(mv16);
         last_to = Some(mv16.to_sq());
         refresh_position_if_needed(&mut pos, &mut refresh_counter)?;
         current = record.children(node_id).first().copied();
@@ -815,9 +814,7 @@ fn parse_jkf_line(
             let parent_before = current;
             let mv = move_from_jkf_move(move_obj, last_to_before)?;
             let mv32 = pos.move32_from_move(mv);
-            if !mv32.is_normal() || !pos.is_legal_move32(mv32) {
-                return Err(JkfError::IllegalMove { index });
-            }
+            pos.try_apply_move32(mv32).map_err(|_| JkfError::IllegalMove { index })?;
             let child = record.append_move_with_annotation(
                 parent_before,
                 MoveEntry::new(mv),
@@ -826,7 +823,6 @@ fn parse_jkf_line(
             if let Some(forks) = obj.get("forks") {
                 parse_jkf_forks(record, parent_before, &pos_before, last_to_before, forks)?;
             }
-            pos.apply_move32(mv32);
             last_to = Some(mv.to_sq());
             current = child;
             continue;
@@ -1090,10 +1086,9 @@ pub fn export_jkf(record: &Record) -> Result<String, JkfError> {
             .mv()
             .ok_or_else(|| JkfError::InvalidMove("main line node missing move".to_string()))?;
         let mv16 = mv_record.mv();
-        if !pos.is_legal_move(mv16) {
-            return Err(JkfError::IllegalMove { index });
-        }
         let pos_before = pos.clone();
+        let mv32 = pos.move32_from_move(mv16);
+        pos.try_apply_move32(mv32).map_err(|_| JkfError::IllegalMove { index })?;
         let last_to_before = last_to;
         let elapsed = node.time_ms().unwrap_or(0);
         if pos_before.turn() == Color::BLACK {
@@ -1125,7 +1120,6 @@ pub fn export_jkf(record: &Record) -> Result<String, JkfError> {
             }
         }
         moves.push(entry);
-        pos.apply_move(mv16);
         last_to = Some(mv16.to_sq());
         refresh_position_if_needed(&mut pos, &mut refresh_counter)?;
     }

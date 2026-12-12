@@ -966,25 +966,23 @@ pub fn parse_csa_str(text: &str) -> Result<Record, CsaError> {
             break;
         }
         if line.starts_with('+') || line.starts_with('-') {
-            let move_token = line.split(',').next().unwrap_or(line);
-            // 符号を含む 7 文字のまま渡し、手番と手番記号の一致を `move_from_csa` に検査させる。
-            let move_body =
-                move_token.get(0..7).ok_or_else(|| CsaError::InvalidMove(line.to_string()))?;
+            if line.len() != 7 || !line.is_ascii() {
+                return Err(CsaError::InvalidMove(line.to_string()));
+            }
+            let piece_code = &line[5..];
+            if &line[1..3] == "00" && base_piece(piece_code) != piece_code {
+                return Err(CsaError::InvalidMove(line.to_string()));
+            }
             let expected_sign = if pos.turn() == Color::BLACK { '+' } else { '-' };
-            if !move_body.starts_with(expected_sign) {
+            if !line.starts_with(expected_sign) {
                 return Err(CsaError::MoveSideMismatch(line.to_string()));
             }
-            let mv = pos.move_from_csa(move_body);
-            if !pos.is_legal_move32(mv) {
-                return Err(CsaError::IllegalMove { index: moves.len() });
-            }
+            let mv = pos.move_from_csa(line);
+            pos.try_apply_move32(mv).map_err(|_| CsaError::IllegalMove { index: moves.len() })?;
             let mut mv_record = AnnotatedMoveEntry::new(mv.to_move());
-            if let Some(time_ms) = line.split(',').skip(1).filter_map(parse_csa_time_token).next() {
-                mv_record = mv_record.with_time_ms(Some(time_ms));
-            } else if let Some(time_ms) = pending_time_ms.take() {
+            if let Some(time_ms) = pending_time_ms.take() {
                 mv_record = mv_record.with_time_ms(Some(time_ms));
             }
-            pos.apply_move32(mv);
             moves.push(mv_record);
             refresh_position_if_needed(&mut pos, &mut refresh_counter)?;
             continue;
@@ -1264,9 +1262,7 @@ pub fn export_csa_with_options(
             .ok_or_else(|| CsaError::InvalidMove(format!("main node missing move at {index}")))?;
         let mv16 = mv_record.mv();
         let mv = pos.move32_from_move(mv16);
-        if !pos.is_legal_move(mv16) {
-            return Err(CsaError::IllegalMove { index });
-        }
+        pos.try_apply_move32(mv).map_err(|_| CsaError::IllegalMove { index })?;
         let csa = mv
             .to_csa()
             .ok_or_else(|| CsaError::InvalidMove(format!("invalid move at index {index}")))?;
@@ -1287,7 +1283,6 @@ pub fn export_csa_with_options(
         if let Some(info) = node.engine_info() {
             append_csa_analysis_lines(&mut lines, info);
         }
-        pos.apply_move(mv16);
         refresh_position_if_needed(&mut pos, &mut refresh_counter)?;
     }
 
@@ -1740,6 +1735,22 @@ PI
 ";
         let record = parse_csa_str(csa).unwrap();
         assert_eq!(main_node(&record, 0).comment(), Some("コメント1\nコメント2"));
+    }
+
+    #[test]
+    fn test_parse_csa_rejects_trailing_garbage_in_move_token() {
+        let text = "V2.2\nPI\n+\n+7776FUjunk,T15\n%TORYO\n";
+        assert!(matches!(parse_csa_str(text), Err(CsaError::InvalidMove(_))));
+    }
+
+    #[test]
+    fn test_parse_csa_rejects_promoted_piece_drop() {
+        let initial = "V2.2\nPI77FU\nP+00FU\n+\n";
+        assert!(parse_csa_str(&format!("{initial}+0075FU\n")).is_ok());
+        assert!(matches!(
+            parse_csa_str(&format!("{initial}+0075TO\n")),
+            Err(CsaError::InvalidMove(_))
+        ));
     }
 
     #[test]

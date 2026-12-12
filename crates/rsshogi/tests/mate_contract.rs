@@ -60,6 +60,15 @@ fn capture_and_promotion_candidates_are_mates() {
 }
 
 #[test]
+fn finds_distant_dragon_mate_without_interposition() {
+    // ５八に合駒ができず、玉に隣接しない５七龍で詰む。
+    let pos =
+        position("1n1kg1n1+P/l4s2S/Pg3pg2/pp6l/1Pg1p1PpL/sB7/N1p+rP1sPp/2+B6/L1+n1KP2R w 4p 162");
+    let mate = assert_solver_finds_mate(&pos);
+    assert_eq!(mate.to_usi(), "6g5g");
+}
+
+#[test]
 fn returns_none_without_a_mate() {
     assert!(solve_mate_in_one(&hirate_position()).is_none());
     assert!(solve_mate_in_one(&position("4k4/9/4G4/9/9/9/9/9/4K4 b - 1")).is_none());

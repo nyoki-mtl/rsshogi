@@ -30,8 +30,8 @@ rsshogi.types.Color(value: int | None = None) -> Color
 
 | 定数 | 内部値 (`value`) | `str(color)` | 説明 |
 |---|---|---|---|
-| `Color.BLACK` | `0` | `"black"` | 先手（下手）を表す。 |
-| `Color.WHITE` | `1` | `"white"` | 後手（上手）を表す。 |
+| `Color.BLACK` | `0` | `"Black"` | 先手（下手）を表す。 |
+| `Color.WHITE` | `1` | `"White"` | 後手（上手）を表す。 |
 
 ### メソッドとプロパティ
 
@@ -47,8 +47,8 @@ rsshogi.types.Color(value: int | None = None) -> Color
 ### 特殊メソッド
 
 - `int(color)`：内部値（`0` または `1`）を返す。
-- `str(color)`：`"black"` または `"white"` を返す。
-- `repr(color)`：`"Color(black)"` または `"Color(white)"` を返す。
+- `str(color)` は `"Black"` または `"White"` を返す。
+- `repr(color)` は `"Color(Black)"` または `"Color(White)"` を返す。
 - `hash(color)`：ハッシュ値を返す。
 - `color == other` / `color != other`：`Color` または `int` と等価比較を行う。
 
@@ -58,7 +58,7 @@ from rsshogi.types import Color
 c = Color.from_usi("b")
 assert c == Color.BLACK
 assert c.opponent() == Color.WHITE
-assert str(c) == "black"
+assert str(c) == "Black"
 ```
 
 ## PieceType
@@ -178,9 +178,9 @@ assert white_horse.unpromoted_piece() == Piece.from_color_type(Color.WHITE, Piec
 rsshogi.types.Square(value: int | None = None) -> Square
 ```
 
-盤上の 81 マス（`0..=80`）または盤外を表す `Square.NONE`（`-1`）を保持する型である。
-`value` を省略または `None` を渡すと `Square.NONE` になる。
-`-1..=80` 以外の整数を渡すと `ValueError` を送出する。
+盤上の 81 マス（`0..=80`）と、マスが存在しないことを示す `Square.NONE`（`81`）を表す。
+`value` を省略するか `None` を渡すと `Square.NONE` になる。
+符号付き 8 ビット整数に収まる範囲で `0..=81` 以外を渡すと `ValueError`、8 ビットの範囲を超えると `OverflowError` を送出する。
 
 ### 座標系とインデックス
 
@@ -196,18 +196,18 @@ rsshogi.types.Square(value: int | None = None) -> Square
 
 | 定数 / メソッド / プロパティ | シグネチャ | 説明 |
 |---|---|---|
-| `Square.NONE` | `Square` | 存在しないマス（`value == -1`）を表すクラス定数である。 |
-| `from_usi` | `Square.from_usi(usi: str) -> Square` | `"7g"` や `"5e"` などの USI 座標文字列から生成する。不正な文字列は `ValueError` を送出する。 |
+| `Square.NONE` | `Square` | 存在しないマス（`value == 81`）を表す。 |
+| `from_usi` | `Square.from_usi(usi: str) -> Square` | `"7g"` などの座標、または `"none"` を解析する。不正な文字列は `ValueError` を送出する。 |
 | `from_index` | `Square.from_index(idx: int) -> Square` | `0..=80` のインデックスから盤上マスを生成する。範囲外は `ValueError`（負数は `OverflowError`）を送出する。 |
 | `from_file_rank` | `Square.from_file_rank(file: int, rank: int) -> Square` | 0 始まりの筋（`0..=8`）と段（`0..=8`）から生成する。範囲外は `ValueError` を送出する。 |
 | `to_usi` | `sq.to_usi() -> str` | USI 文字列（`"7g"` など、`Square.NONE` は `"none"`）を返す。 |
-| `is_valid` | `sq.is_valid() -> bool` | 有効な値（`Square.NONE` を含む）であれば `True` を返す。盤上判定には `not sq.is_none()` を使用する。 |
+| `is_valid` | `sq.is_valid() -> bool` | 盤上のマスであれば `True` を返す。 |
 | `is_none` | `sq.is_none() -> bool` | `Square.NONE` であれば `True` を返す。 |
-| `mirror_file` | `sq.mirror_file() -> Square` | 筋を左右反転したマスを返す（例：`7g` から `3g`）。 |
-| `flip_side` | `sq.flip_side() -> Square` | 盤面を 180 度回転したマスを返す（例：`7g` から `3c`）。 |
-| `value` | `int` | 内部整数値（`0..=80`、または `-1`）を返す。 |
-| `file` | `int` | 0 始まりの筋（`0..=8`）を返す。 |
-| `rank` | `int` | 0 始まりの段（`0..=8`）を返す。 |
+| `mirror_file` | `sq.mirror_file() -> Square` | 筋を左右反転する。`7g` は `3g` になり、`Square.NONE` はそのまま返す。 |
+| `flip_side` | `sq.flip_side() -> Square` | 盤面を 180 度回転する。`7g` は `3c` になり、`Square.NONE` はそのまま返す。 |
+| `value` | `int` | 内部整数値（盤上は `0..=80`、`Square.NONE` は `81`）を返す。 |
+| `file` | `int` | 盤上のマスでは 0 始まりの筋（`0..=8`）を返す。 |
+| `rank` | `int` | 盤上のマスでは 0 始まりの段（`0..=8`）を返す。 |
 
 ### 特殊メソッド
 
@@ -225,6 +225,8 @@ assert sq.file == 6 and sq.rank == 6
 assert Square.from_file_rank(sq.file, sq.rank) == sq
 assert sq.mirror_file().to_usi() == "3g"
 assert sq.flip_side().to_usi() == "3c"
+assert not Square.NONE.is_valid()
+assert Square.from_usi(Square.NONE.to_usi()) == Square.NONE
 ```
 
 ## Bitboard
@@ -236,6 +238,8 @@ rsshogi.types.Bitboard() -> Bitboard
 盤上の 81 マスの部分集合を保持するビットボード型である。
 内部的には 2 つの 64 ビット整数（`low` に 1 筋から 7 筋の 63 マス、`high` に 8 筋と 9 筋の 18 マス）で表現される。
 引数なしコンストラクタ `Bitboard()` は空のビットボードを生成する。
+`Bitboard.EMPTY` と `Bitboard.ALL` は参照するたびに独立した値を返す。
+`from_square()`、`set()`、`clear()`、`test()` に `Square.NONE` を渡すと、値を変更せずに `ValueError` を送出する。
 
 ### 定数、メソッド、プロパティ
 
@@ -287,11 +291,14 @@ rsshogi.types.Hand() -> Hand
 
 片方の手番の持ち駒枚数を 32 ビット整数にパックして保持する型である。
 引数なしコンストラクタ `Hand()` は持ち駒なし（`Hand.ZERO`）を生成する。
+`Hand.ZERO` は参照するたびに独立した値を返す。
 
 ### 対象となる駒種と例外
 
 持ち駒として扱える `PieceType` は生駒 7 種（`PAWN`、`LANCE`、`KNIGHT`、`SILVER`、`GOLD`、`BISHOP`、`ROOK`）のみである。
 `count()`、`add()`、`sub()` に `PieceType.KING`、成り駒（`PRO_PAWN`..`DRAGON`）、`NO_PIECE_TYPE`、`GOLD_LIKE` を渡すと `ValueError` を送出する。
+`add()` で駒種ごとの上限を超える場合や、`sub()` で所持枚数を超えて減らす場合も、枚数を変更せずに `ValueError` を送出する。
+`amount` を省略するか `None` を渡すと 1 枚を増減する。
 
 ### 定数、メソッド、プロパティ
 

@@ -186,30 +186,21 @@ fn apply_metadata_line(builder: &mut RecordMetadataBuilder, line: &str) {
 
 fn parse_time_to_ms(line: &str) -> Option<u32> {
     let text = line.find("消費時間").map_or(line, |idx| &line[idx + "消費時間".len()..]);
-    let digits: Vec<&str> = text.split(['：', ':', ' ', '　']).collect();
-    let mut seconds = 0u32;
-    let mut multiplier = 1;
-    for part in digits.iter().rev().filter(|text| !text.is_empty()) {
-        if let Ok(value) = part.parse::<u32>() {
-            seconds += value * multiplier;
-            multiplier *= 60;
-        }
-    }
-    if seconds == 0 { None } else { Some(seconds * 1_000) }
+    parse_colon_time_to_ms(text).filter(|&time_ms| time_ms != 0)
 }
 
 fn parse_colon_time_to_ms(text: &str) -> Option<u32> {
-    let mut seconds = 0u32;
-    let mut multiplier = 1u32;
-    let mut parsed_any = false;
-    for part in text.split(['：', ':', ' ', '　']).filter(|part| !part.is_empty()).rev() {
-        if let Ok(value) = part.parse::<u32>() {
-            seconds += value * multiplier;
-            multiplier *= 60;
-            parsed_any = true;
+    let mut seconds = None::<u32>;
+    for part in text.split(['：', ':', ' ', '　']) {
+        match part.parse::<u32>() {
+            Ok(value) => {
+                seconds = Some(seconds.unwrap_or(0).checked_mul(60)?.checked_add(value)?);
+            }
+            Err(error) if *error.kind() == std::num::IntErrorKind::PosOverflow => return None,
+            Err(_) => {}
         }
     }
-    if parsed_any { Some(seconds * 1_000) } else { None }
+    seconds?.checked_mul(1_000)
 }
 
 fn parse_kif_terminal_elapsed_time_ms(text: &str) -> Option<u32> {
@@ -604,7 +595,8 @@ fn parse_kif_variation_moves(
                         mv_record = mv_record.with_time_ms(Some(time_ms));
                     }
                     let move_color = pos.turn();
-                    pos.apply_move(mv16);
+                    let mv32 = pos.move32_from_move(mv16);
+                    pos.try_apply_move32(mv32).map_err(|_| KifError::InvalidMove(mv16.to_usi()))?;
                     moves.push(mv_record);
                     last_move_color = Some(move_color);
                     last_to = Some(to_sq);
@@ -906,7 +898,7 @@ fn parse_ki2_sections(
         current_last = Some(to_sq);
         let mv = tmp_pos.move32_from_move(mv16);
         if mv.is_normal() {
-            tmp_pos.apply_move32(mv);
+            tmp_pos.try_apply_move32(mv).map_err(|_| Ki2Error::InvalidMove(mv16.to_usi()))?;
         }
     }
     Ok(Ki2Sections { moves: out, terminal })
@@ -971,7 +963,8 @@ fn parse_ki2_variation_moves(
             if let Some(time_ms) = pending_time_ms.take() {
                 mv_record = mv_record.with_time_ms(Some(time_ms));
             }
-            pos.apply_move(mv16);
+            let mv32 = pos.move32_from_move(mv16);
+            pos.try_apply_move32(mv32).map_err(|_| Ki2Error::InvalidMove(mv16.to_usi()))?;
             moves.push(mv_record);
             last_to = Some(to_sq);
             refresh_position_if_needed(&mut pos, &mut refresh_counter)?;
@@ -1775,7 +1768,8 @@ pub fn parse_kif_str(text: &str) -> Result<Record, KifError> {
                         mv_record = mv_record.with_time_ms(Some(time_ms));
                     }
                     let move_color = pos.turn();
-                    pos.apply_move(mv16);
+                    let mv32 = pos.move32_from_move(mv16);
+                    pos.try_apply_move32(mv32).map_err(|_| KifError::InvalidMove(mv16.to_usi()))?;
                     moves.push(mv_record);
                     last_move_color = Some(move_color);
                     last_to = Some(to_sq);
@@ -1843,7 +1837,8 @@ pub fn parse_kif_str(text: &str) -> Result<Record, KifError> {
                 if !var_pos.is_legal_move(mv16) {
                     return Err(KifError::InvalidMove(mv16.to_usi()));
                 }
-                var_pos.apply_move(mv16);
+                let mv32 = var_pos.move32_from_move(mv16);
+                var_pos.try_apply_move32(mv32).map_err(|_| KifError::InvalidMove(mv16.to_usi()))?;
                 active_positions.push(var_pos.clone());
                 active_last_to.push(Some(mv16.to_sq()));
             }
@@ -2066,7 +2061,8 @@ pub fn parse_ki2_str(text: &str) -> Result<Record, Ki2Error> {
             if let Some(time_ms) = pending_time_ms.take() {
                 mv_record = mv_record.with_time_ms(Some(time_ms));
             }
-            pos.apply_move(mv16);
+            let mv32 = pos.move32_from_move(mv16);
+            pos.try_apply_move32(mv32).map_err(|_| Ki2Error::InvalidMove(mv16.to_usi()))?;
             moves.push(mv_record);
             last_to = Some(to_sq);
             refresh_position_if_needed(&mut pos, &mut refresh_counter)?;
@@ -2121,7 +2117,8 @@ pub fn parse_ki2_str(text: &str) -> Result<Record, Ki2Error> {
                 if !var_pos.is_legal_move(mv16) {
                     return Err(Ki2Error::InvalidMove(mv16.to_usi()));
                 }
-                var_pos.apply_move(mv16);
+                let mv32 = var_pos.move32_from_move(mv16);
+                var_pos.try_apply_move32(mv32).map_err(|_| Ki2Error::InvalidMove(mv16.to_usi()))?;
                 active_positions.push(var_pos.clone());
                 active_last_to.push(Some(mv16.to_sq()));
             }
@@ -2190,7 +2187,8 @@ pub fn export_kif(record: &Record) -> Result<String, KifError> {
         if let Some(comment) = node.comment() {
             append_kif_comments(&mut lines, comment);
         }
-        pos.apply_move(mv16);
+        let mv32 = pos.move32_from_move(mv16);
+        pos.try_apply_move32(mv32).map_err(|_| KifError::InvalidMove(mv16.to_usi()))?;
         last_to = Some(to_sq);
         refresh_position_if_needed(&mut pos, &mut refresh_counter)?;
         main_positions.push(pos.clone());
@@ -2259,7 +2257,8 @@ pub fn export_kif(record: &Record) -> Result<String, KifError> {
                 if let Some(comment) = node.comment() {
                     append_kif_comments(&mut lines, comment);
                 }
-                var_pos.apply_move(mv16);
+                let mv32 = var_pos.move32_from_move(mv16);
+                var_pos.try_apply_move32(mv32).map_err(|_| KifError::InvalidMove(mv16.to_usi()))?;
                 var_last_to = Some(to_sq);
                 move_no += 1;
                 current = record.children(node_id).first().copied();
@@ -2365,7 +2364,8 @@ pub fn export_ki2(record: &Record) -> Result<String, Ki2Error> {
         if let Some(comment) = node.comment() {
             append_kif_comments(&mut lines, comment);
         }
-        pos.apply_move(mv16);
+        let mv32 = pos.move32_from_move(mv16);
+        pos.try_apply_move32(mv32).map_err(|_| Ki2Error::InvalidMove(mv16.to_usi()))?;
         refresh_position_if_needed(&mut pos, &mut refresh_counter)?;
         main_positions.push(pos.clone());
     }
@@ -2441,7 +2441,8 @@ pub fn export_ki2(record: &Record) -> Result<String, Ki2Error> {
                 if let Some(comment) = node.comment() {
                     append_kif_comments(&mut lines, comment);
                 }
-                var_pos.apply_move(mv16);
+                let mv32 = var_pos.move32_from_move(mv16);
+                var_pos.try_apply_move32(mv32).map_err(|_| Ki2Error::InvalidMove(mv16.to_usi()))?;
                 move_no += 1;
                 current = record.children(node_id).first().copied();
             }
@@ -2877,6 +2878,24 @@ mod tests {
 
         let record = parse_kif_str(kif).unwrap();
         assert_eq!(terminal_node(&record).time_ms(), Some(3_000));
+    }
+
+    #[test]
+    fn test_parse_kif_ignores_unrepresentable_elapsed_time() {
+        let kif = "\
+手合割：平手
+手数----指手---------消費時間--
+消費時間：71583:0
+ 1 ７六歩(77)
+ 2 ３四歩(33) (71583:0/00:00:00)
+ 3 投了 (1:0:0:0:0:0:0/00:00:00)";
+
+        let record = parse_kif_str(kif).unwrap();
+        assert_eq!(main_node(&record, 0).time_ms(), None);
+        assert_eq!(main_node(&record, 1).time_ms(), None);
+        assert_eq!(terminal_node(&record).time_ms(), None);
+        assert_eq!(parse_colon_time_to_ms("71582:47"), Some(4_294_967_000));
+        assert_eq!(parse_colon_time_to_ms("0:00"), Some(0));
     }
 
     #[test]

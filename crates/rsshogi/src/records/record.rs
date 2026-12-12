@@ -1464,10 +1464,8 @@ impl Record {
         position.set_sfen(self.init_position_sfen())?;
         for id in self.line_to(node_id)?.into_iter().skip(1) {
             if let Some(mv) = self.node(id).mv() {
-                if !position.is_legal_move(mv.mv()) {
-                    return Err(RecordError::IllegalMove);
-                }
-                position.apply_move(mv.mv());
+                let mv32 = position.move32_from_move(mv.mv());
+                position.try_apply_move32(mv32).map_err(|_| RecordError::IllegalMove)?;
             }
         }
         Ok(RecordInitialPosition::Sfen(position.to_sfen(None)))
@@ -1596,10 +1594,8 @@ impl RecordEditor {
         for id in self.record.line_to(node_id)?.into_iter().skip(1) {
             let node = self.record.node(id);
             if let Some(mv) = node.mv() {
-                if !position.is_legal_move(mv.mv()) {
-                    return Err(RecordError::IllegalMove);
-                }
-                position.apply_move(mv.mv());
+                let mv = position.move32_from_move(mv.mv());
+                position.try_apply_move32(mv).map_err(|_| RecordError::IllegalMove)?;
             }
         }
         self.position = position;
@@ -1624,23 +1620,17 @@ impl RecordEditor {
     }
 
     pub fn branch_to(&mut self, child_index: usize) -> Result<bool, RecordError> {
-        let Some(&child) = self.record.try_node(self.current)?.children().get(child_index) else {
+        let parent = self.current;
+        let Some(&child) = self.record.try_node(parent)?.children().get(child_index) else {
             return Ok(false);
         };
-        self.record.promote_child_to_main(self.current, child)?;
         self.go_to(child)?;
+        self.record.promote_child_to_main(parent, child)?;
         Ok(true)
     }
 
     pub fn append_move(&mut self, mv: MoveEntry) -> Result<RecordNodeId, RecordError> {
-        if !self.position.is_legal_move(mv.mv()) {
-            return Err(RecordError::IllegalMove);
-        }
-        let mv16 = mv.mv();
-        let child = self.record.append_move(self.current, mv)?;
-        self.position.apply_move(mv16);
-        self.current = child;
-        Ok(child)
+        self.append_move_with_annotation(mv, RecordAnnotation::new())
     }
 
     pub fn append_move_with_annotation(
@@ -1648,12 +1638,15 @@ impl RecordEditor {
         mv: MoveEntry,
         annotation: RecordAnnotation,
     ) -> Result<RecordNodeId, RecordError> {
-        if !self.position.is_legal_move(mv.mv()) {
-            return Err(RecordError::IllegalMove);
-        }
-        let mv16 = mv.mv();
-        let child = self.record.append_move_with_annotation(self.current, mv, annotation)?;
-        self.position.apply_move(mv16);
+        let mv32 = self.position.move32_from_move(mv.mv());
+        self.position.try_apply_move32(mv32).map_err(|_| RecordError::IllegalMove)?;
+        let child = match self.record.append_move_with_annotation(self.current, mv, annotation) {
+            Ok(child) => child,
+            Err(error) => {
+                self.position.undo_move32(mv32).expect("just applied this move");
+                return Err(error);
+            }
+        };
         self.current = child;
         Ok(child)
     }
@@ -1710,10 +1703,9 @@ impl RecordEditor {
                 DuplicateHandling::ReuseExisting => self.find_matching_child(self.current, &entry),
                 DuplicateHandling::AlwaysCreate => None,
             };
-            if let RecordEntry::Move(mv) = &entry
-                && !self.position.is_legal_move(mv.mv())
-            {
-                return Err(RecordError::IllegalMove);
+            if let RecordEntry::Move(mv) = &entry {
+                let mv32 = self.position.move32_from_move(mv.mv());
+                self.position.try_apply_move32(mv32).map_err(|_| RecordError::IllegalMove)?;
             }
             let child = if let Some(existing) = target {
                 existing
@@ -1726,9 +1718,6 @@ impl RecordEditor {
                 created.push(child);
                 child
             };
-            if let RecordEntry::Move(mv) = &entry {
-                self.position.apply_move(mv.mv());
-            }
             self.current = child;
             source = other.main_child(source_id);
         }
@@ -1825,6 +1814,37 @@ mod tests {
     use crate::board::hirate_position;
 
     #[test]
+    fn editor_preserves_record_and_position_when_move_exceeds_ply_limit() {
+        let sfen = hirate_position().to_sfen(Some(i32::from(u16::MAX)));
+        let mut editor = RecordEditor::new(RecordInitialPosition::Sfen(sfen.clone())).unwrap();
+        let root = editor.current_node();
+        let mv = MoveEntry::new(Move::from_usi("7g7f").unwrap());
+        assert!(matches!(editor.append_move(mv), Err(RecordError::IllegalMove)));
+        assert_eq!(editor.current_node(), root);
+        assert_eq!(editor.position().to_sfen(None), sfen);
+        assert!(editor.record().children(root).is_empty());
+    }
+
+    #[test]
+    fn editor_rejects_promoted_drop_without_changing_the_record_or_position() {
+        let sfen = "4k4/9/9/9/9/9/9/9/4K4 b P 1";
+        let mut editor = RecordEditor::new(RecordInitialPosition::Sfen(sfen.to_owned())).unwrap();
+        let root = editor.current_node();
+        let drop = Move::from_usi("P*5e").unwrap();
+        let promoted_drop = Move::from_raw(drop.raw() | Move::MOVE_PROMOTE);
+
+        assert_eq!(editor.position().move32_from_move(promoted_drop), crate::types::MOVE_NONE);
+        assert!(matches!(
+            editor.append_move(MoveEntry::new(promoted_drop)),
+            Err(RecordError::IllegalMove)
+        ));
+        assert_eq!(editor.current_node(), root);
+        assert_eq!(editor.position().to_sfen(None), sfen);
+        assert!(editor.record().children(root).is_empty());
+        assert!(editor.append_move(MoveEntry::new(drop)).is_ok());
+    }
+
+    #[test]
     fn record_rejects_append_under_special_node() {
         let pos = hirate_position();
         let mut record = Record::new(pos.to_sfen(None)).unwrap();
@@ -1894,6 +1914,22 @@ mod tests {
             subtree.node(subtree.children(subtree.root_id())[1]).mv().unwrap().mv().to_usi(),
             record.node(variation).mv().unwrap().mv().to_usi()
         );
+    }
+
+    #[test]
+    fn branch_to_keeps_main_line_on_illegal_move() {
+        let mut record = Record::new(RecordInitialPosition::Startpos).unwrap();
+        let root = record.root_id();
+        record.append_move(root, MoveEntry::new(Move::from_usi("7g7f").unwrap())).unwrap();
+        record.append_move(root, MoveEntry::new(Move::from_usi("3c3d").unwrap())).unwrap();
+        let before = record.clone();
+        let mut editor = RecordEditor::from_record(record).unwrap();
+        let before_sfen = editor.position().to_sfen(None);
+
+        assert!(matches!(editor.branch_to(1), Err(RecordError::IllegalMove)));
+        assert_eq!(editor.record(), &before);
+        assert_eq!(editor.current_node(), root);
+        assert_eq!(editor.position().to_sfen(None), before_sfen);
     }
 
     #[test]

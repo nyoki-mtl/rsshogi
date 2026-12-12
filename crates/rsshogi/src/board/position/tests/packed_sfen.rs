@@ -1,8 +1,4 @@
 use super::*;
-use crate::board::position::{
-    bit_io::BitReader,
-    packed_sfen::{read_board_piece, read_board_piece_fast, read_hand_piece, read_hand_piece_fast},
-};
 use crate::types::{HandPiece, PieceType};
 
 struct TestPackedSfenSink {
@@ -38,34 +34,31 @@ impl PackedSfenSink for TestPackedSfenSink {
 }
 
 #[test]
-fn test_fast_huffman_matches_reference_for_all_prefixes_and_alignments() {
-    for offset in 0u8..8 {
-        for prefix in 0u64..=u64::from(u8::MAX) {
-            let mut bytes = [0u8; 32];
-            bytes[..8].copy_from_slice(&(prefix << offset).to_le_bytes());
+fn test_packed_sfen_all_piece_box_codes_match_wire_format() {
+    // 後手番、玉位置 80 と 0、空升 79 個に、歩香桂銀金角飛の駒箱符号を順に連結した固定値。
+    let packed = PackedSfen::from_bytes([
+        0xa1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x24, 0x49, 0x92,
+        0x24, 0x49, 0x92, 0x94, 0x52, 0x4a, 0xad, 0xb5, 0xb6, 0xd6, 0x5a, 0x7b, 0xef, 0xfd, 0x7a,
+        0xfd, 0x7e,
+    ]);
+    let sfen = "8k/9/9/9/9/9/9/9/K8 w - 1";
+    let position = Position::from_sfen(sfen).expect("two-king position should parse");
+    assert_eq!(position.try_to_packed_sfen(), Ok(packed));
 
-            let mut fast_board = BitReader::new(&bytes);
-            let mut reference_board = BitReader::new(&bytes);
-            for _ in 0..offset {
-                fast_board.read_one_bit().expect("offset is in range");
-                reference_board.read_one_bit().expect("offset is in range");
-            }
-            assert_eq!(
-                read_board_piece_fast(&mut fast_board),
-                read_board_piece(&mut reference_board)
-            );
-            assert_eq!(fast_board.cursor(), reference_board.cursor());
+    let mut decoded = Position::empty();
+    decoded.set_packed_sfen(&packed, false, 1).expect("piece-box codes should decode");
+    assert_eq!(decoded.to_sfen(None), sfen);
+}
 
-            let mut fast_hand = BitReader::new(&bytes);
-            let mut reference_hand = BitReader::new(&bytes);
-            for _ in 0..offset {
-                fast_hand.read_one_bit().expect("offset is in range");
-                reference_hand.read_one_bit().expect("offset is in range");
-            }
-            assert_eq!(read_hand_piece_fast(&mut fast_hand), read_hand_piece(&mut reference_hand));
-            assert_eq!(fast_hand.cursor(), reference_hand.cursor());
-        }
-    }
+#[test]
+fn test_packed_sfen_rejects_wrong_piece_box_inventory() {
+    // 同じ盤面の駒箱を歩 54 枚で埋めると、256 ビットに収まっても駒種別の総数は不正。
+    let packed = PackedSfen::from_bytes([
+        0xa1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x24, 0x49, 0x92,
+        0x24, 0x49, 0x92, 0x24, 0x49, 0x92, 0x24, 0x49, 0x92, 0x24, 0x49, 0x92, 0x24, 0x49, 0x92,
+        0x24, 0x49,
+    ]);
+    assert_eq!(Position::sfen_unpack(&packed), Err(PackedSfenError::InvalidPieceCode));
 }
 
 #[test]

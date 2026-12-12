@@ -1,6 +1,6 @@
 # USI プロトコル（`rsshogi.usi` / USI 局面解析）
 
-`rsshogi.usi` は USI（Universal Shogi Interface）プロトコルの文字列と構造化オブジェクトを相互変換するステートレスなモジュールである。
+`rsshogi.usi` は USI（Universal Shogi Interface）プロトコルの応答を解析し、コマンドを組み立てるモジュールである。
 また、`rsshogi.core` には USI の `position` コマンド文字列を検証、分解、正規化する関数群が用意されている。
 
 ```python
@@ -35,8 +35,8 @@ from rsshogi.usi import (
 | `MAX_PLY` | `int`（`246`） | 詰みスコア計算の基準となる最大探索手数。 |
 | `VALUE_MATE` | `int`（`32000`） | 0 手詰みに対する内部スコア基準値。 |
 | `VALUE_MATE_IN_MAX_PLY` | `int`（`31754`） | `VALUE_MATE - MAX_PLY`（詰みスコアと判定する閾値）。 |
-| `move_from_usi(usi)` | `(usi: str) -> Move` | USI 指し手文字列を `Move` へ変換する。通常手と `"0000"` に加えて、`"resign"`（`Move.WIN` ではなく `Move.RESIGN`）、`"win"`（`Move.WIN`）、`"none"`（`Move.NONE`）も受理する。 |
-| `parse_score(text)` | `(text: str) -> UsiScore` | `"cp 120"` や `"mate +5"` などの USI スコア文字列を解析する。 |
+| `move_from_usi(usi)` | `(usi: str) -> Move` | USI 指し手文字列を `Move` へ変換する。通常手と `"0000"` に加えて、`"resign"`（`Move.MOVE_RESIGN`）、`"win"`（`Move.MOVE_WIN`）、`"none"`（`Move.MOVE_NONE`）も受理する。 |
+| `parse_score(tokens, index)` | `(tokens: list[str], index: int) -> tuple[UsiScore, UsiBound, int]` | `tokens[index]` の `cp` または `mate` から解析し、スコア、境界、次に読むインデックスを返す。 |
 | `parse_info(line)` | `(line: str) -> UsiInfo` | USI エンジンの `info ...` 出力行を解析する。 |
 | `parse_bestmove(line)` | `(line: str) -> UsiBestMove` | USI エンジンの `bestmove ...` 出力行を解析する。 |
 
@@ -49,42 +49,43 @@ from rsshogi.usi import (
 
 ### `UsiBound`
 
-探索評価値が真の値のどの境界であるかを表す列挙型（`IntEnum`）である。
+探索スコアの境界を表す列挙型（`Enum`）である。
+`from_string(text)` は次の文字列を対応する値に変換する。
+`to_string()` は対応する文字列を返す。
 
-| 定数 | 値 (`value`) | `to_usi()` の戻り値 | 説明 |
-|---|---:|---|---|
-| `UsiBound.NONE` | `0` | `""` | 境界指定なし。 |
-| `UsiBound.UPPER` | `1` | `"upperbound"` | 上界（実際の評価値はこの値以下）。 |
-| `UsiBound.LOWER` | `2` | `"lowerbound"` | 下界（実際の評価値はこの値以上）。 |
-| `UsiBound.EXACT` | `3` | `""` | 正確な評価値。 |
+| 定数 | 値（`value`） | 説明 |
+|---|---|---|
+| `UsiBound.NONE` | `""` | 境界指定なし。 |
+| `UsiBound.UPPER` | `"upperbound"` | 真のスコアはこの値以下。 |
+| `UsiBound.LOWER` | `"lowerbound"` | 真のスコアはこの値以上。 |
+| `UsiBound.EXACT` | `"exact"` | 正確なスコア。 |
 
 ### `UsiScore`
 
-USI の `score cp <x>` および `score mate <y>` を表すイミュータブルなデータクラスである。
+`UsiScore` は `int` の派生型で、評価値または詰みまでの距離を整数で表す。
+数値には `int(score)` でアクセスでき、USI 表記は `score.to_string()` で得られる。
+自分が詰ます場合の距離は `VALUE_MATE - int(score)`、自分が詰まされる場合は `VALUE_MATE + int(score)` である。
 
-| メソッド / プロパティ | シグネチャ / 型 | 説明 |
+| メソッド | 戻り値 | 説明 |
 |---|---|---|
-| `UsiScore.cp(value)` | `(value: int) -> UsiScore` | センチポーン評価値（`kind="cp"`）を生成する（クラスメソッド）。 |
-| `UsiScore.mate(plies)` | `(plies: int) -> UsiScore` | 手数付きの詰みスコア（`kind="mate"`）を生成する（クラスメソッド）。 |
-| `UsiScore.mate_plus()` | `() -> UsiScore` | 手数不明の詰み（`score mate +`、`kind="mate_plus"`）を生成する（クラスメソッド）。 |
-| `UsiScore.mate_minus()` | `() -> UsiScore` | 手数不明の被詰（`score mate -`、`kind="mate_minus"`）を生成する（クラスメソッド）。 |
-| `UsiScore.parse(text)` | `(text: str) -> UsiScore` | `"cp 85"`、`"score mate -3"`、`"mate +"` などの文字列から `UsiScore` を生成する（クラスメソッド）。 |
-| `UsiScore.from_raw(raw_score)` | `(raw_score: int) -> UsiScore` | 内部整数スコアから `UsiScore` へ変換する。絶対値が `VALUE_MATE_IN_MAX_PLY`（`31754`）以上の場合は詰みスコア（`VALUE_MATE - abs(raw_score)` 手詰み）に変換される（クラスメソッド）。 |
-| `kind` | `str` | `"cp"`、`"mate"`、`"mate_plus"`、`"mate_minus"` のいずれか。 |
-| `value` | `int \| None` | `"cp"` または `"mate"` の場合の整数値（`"mate_plus"` / `"mate_minus"` では `None`）。 |
-| `to_usi_tokens()` | `tuple[str, str]` | `("cp", "85")` や `("mate", "+")` の 2 要素タプルを返す。 |
-| `to_usi()` / `str(score)` | `str` | `"cp 85"` や `"mate -3"` 形式の文字列を返す。 |
-| `to_raw()` | `int` | `VALUE_MATE`（`32000`）基準の内部整数スコアへ変換する。 |
+| `is_mate_score()` | `bool` | `VALUE_MATE_IN_MAX_PLY` 以上のスコアかを判定する。 |
+| `is_mated_score()` | `bool` | `-VALUE_MATE_IN_MAX_PLY` 以下のスコアかを判定する。 |
+| `mate_in_ply()` | `int \| None` | 詰ますまでの距離。該当しない場合は `None`。 |
+| `mated_in_ply()` | `int \| None` | 詰まされるまでの距離。該当しない場合は `None`。 |
+| `to_string()` | `str` | `"cp 85"`、`"mate -3"`、`"mate +"` などの USI 表記を返す。 |
+
+`mate +` と `mate -` はそれぞれ `32000` と `-32000` で表す。
+`mate 0` も `32000` に対応するため、再出力では `mate +` になる。
 
 ### `UsiInfo`
 
 ```python
-UsiInfo.parse(text: str) -> UsiInfo
+UsiInfo.parse(line: str) -> UsiInfo
 parse_info(line: str) -> UsiInfo
 ```
 
 USI エンジンが出力する `info` 行の各項目を保持するイミュータブルなデータクラスである。
-`score` トークンが含まれる場合、`score` プロパティには `to_raw()` で変換された内部整数スコアが入り、`raw_score` プロパティには `UsiScore` オブジェクトが入る。
+`score` には評価値が指定されたときだけ `UsiScore` が入る。
 
 | プロパティ | 型 | 説明 |
 |---|---|---|
@@ -95,11 +96,10 @@ USI エンジンが出力する `info` 行の各項目を保持するイミュ�
 | `nps` | `int \| None` | 1 秒あたりの探索ノード数（`nps`）。 |
 | `hashfull` | `int \| None` | 置換表の使用率（千分率、`hashfull`）。 |
 | `multipv` | `int \| None` | MultiPV の順位番号（`multipv`）。 |
-| `score` | `int \| None` | 内部整数表現の評価値（`raw_score.to_raw()`）。 |
-| `raw_score` | `UsiScore \| None` | 構造化された評価値オブジェクト。 |
+| `score` | `UsiScore \| None` | 評価値または詰みまでの距離を表すスコア。 |
 | `bound` | `UsiBound` | `lowerbound` / `upperbound` の区分（指定がない場合は `UsiBound.NONE`）。 |
-| `pv` | `tuple[Move, ...]` | 読み筋（Principal Variation）の指し手タプル。 |
-| `text` | `str \| None` | `info string ...` の文字列メッセージ。 |
+| `pv` | `tuple[Move, ...] \| None` | 読み筋（Principal Variation）の指し手タプル。 |
+| `string` | `str \| None` | `info string ...` の文字列メッセージ。 |
 
 ```python
 from rsshogi.usi import UsiBound, parse_info
@@ -110,8 +110,9 @@ info = parse_info(
 )
 assert info.depth == 18
 assert info.score == 145
-assert info.raw_score is not None and info.raw_score.to_usi() == "cp 145"
+assert info.score is not None and info.score.to_string() == "cp 145"
 assert info.bound is UsiBound.LOWER
+assert info.pv is not None
 assert [m.to_usi() for m in info.pv] == ["7g7f", "3c3d", "2g2f"]
 ```
 
@@ -123,7 +124,7 @@ assert [m.to_usi() for m in info.pv] == ["7g7f", "3c3d", "2g2f"]
 
 ```python
 UsiBestMove(bestmove: Move, ponder: Move | None = None) -> UsiBestMove
-UsiBestMove.parse(text: str) -> UsiBestMove
+UsiBestMove.parse(line: str) -> UsiBestMove
 parse_bestmove(line: str) -> UsiBestMove
 ```
 
@@ -131,35 +132,34 @@ parse_bestmove(line: str) -> UsiBestMove
 
 | プロパティ / メソッド | 型 | 説明 |
 |---|---|---|
-| `bestmove` | `Move` | 最善手（投了時は `Move.RESIGN`、入玉宣言時は `Move.WIN`）。 |
+| `bestmove` | `Move` | 最善手（投了時は `Move.MOVE_RESIGN`、入玉宣言時は `Move.MOVE_WIN`）。 |
 | `ponder` | `Move \| None` | 予想応手（指定がない場合は `None`）。 |
-| `to_string()` / `str(bm)` | `str` | `"bestmove 7g7f ponder 3c3d"` 形式の USI 文字列を返す。 |
+| `to_string()` | `str` | `"bestmove 7g7f ponder 3c3d"` 形式の USI 文字列を返す。 |
 
 ### `UsiGoCommand`
 
 ```python
 UsiGoCommand(
-    *,
     searchmoves: tuple[Move, ...] = (),
     ponder: bool = False,
     btime: int | None = None,
     wtime: int | None = None,
-    byoyomi: int | None = None,
     binc: int | None = None,
     winc: int | None = None,
+    byoyomi: int | None = None,
+    infinite: bool = False,
     nodes: int | None = None,
     depth: int | None = None,
-    mate: int | None = None,
-    infinite: bool = False,
+    movetime: int | None = None,
 ) -> UsiGoCommand
 ```
 
 エンジンへ送信する `go` コマンドを組み立てるイミュータブルなデータクラスである。
-`mate` に負の整数（例：`-1`）を指定すると `go mate infinite` として出力され、正の整数を指定すると詰み探索の制限時間（ミリ秒）として出力される。
+`movetime` は探索時間をミリ秒で指定する。
 
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
-| `to_string()` / `str(cmd)` | `str` | 設定されたフィールドから `"go ..."` コマンド文字列を生成する。 |
+| `to_string()` | `str` | 設定されたフィールドから `"go ..."` コマンド文字列を生成する。 |
 
 ```python
 from rsshogi.core import Move
@@ -185,13 +185,13 @@ print(bm.bestmove.to_usi(), bm.ponder.to_usi() if bm.ponder else None)
 ## USI `position` 文字列の解析と正規化（`rsshogi.core`）
 
 USI の `position` コマンド文字列（`"position startpos moves 7g7f 3c3d"` や `"sfen ... moves ..."`）を検証し、初期局面、合法手リスト、最終局面に分解する関数群が `rsshogi.core` に用意されている。
-手順中に非合法手や不正なトークンが含まれている場合は `ValueError` を送出する。
+手順中に非合法手や不正なトークンがある場合、または着手で手数の上限を超える場合には `ValueError` を送出する。
 
 | 関数 / クラス | シグネチャ | 説明 |
 |---|---|---|
-| `parse_usi_position(position)` | `(position: str) -> tuple[str, list[Move]]` | USI `position` 文字列を解析し、`(初期局面の SFEN, 合法手の Move リスト)` のタプルを返す。 |
+| `parse_usi_position(position)` | `(position: str) -> Board` | 初期局面に手順を適用した `Board` を返す。 |
 | `parse_usi_position_parts(position)` | `(position: str) -> UsiPositionParts` | USI `position` 文字列を解析し、初期局面、手順、最終局面をまとめた `UsiPositionParts` を返す。 |
-| `normalize_usi_position(position)` | `(position: str) -> str` | USI `position` 文字列を検証したうえで、正規化された `"position startpos ..."` または `"position sfen ..."` 文字列へ変換する。 |
+| `normalize_usi_position(position)` | `(position: str) -> str` | 手順を適用した最終局面の SFEN を返す。空文字列、または手順を指定しない平手の初期局面では `"startpos"` を返す。 |
 
 ### `UsiPositionParts`
 
@@ -199,7 +199,7 @@ USI の `position` コマンド文字列（`"position startpos moves 7g7f 3c3d"`
 
 | プロパティ / メソッド | 型 | 説明 |
 |---|---|---|
-| `initial_sfen` | `str` | 開始局面の正規化された SFEN 文字列。 |
+| `initial_sfen` | `str` | 開始局面の SFEN 文字列。 |
 | `moves` | `list[Move]` | 合法性を検証済みの 16 ビット `Move` のリスト。 |
 | `move_usi` | `list[str]` | 各指し手の USI 文字列のリスト。 |
 | `final_sfen` | `str` | すべての指し手を適用した後の最終局面の SFEN 文字列。 |
@@ -217,7 +217,7 @@ print(parts.final_sfen)
 # => "lnsgkgsnl/1r5b1/pppppp1pp/6p2/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL b - 3"
 
 normalized = normalize_usi_position("startpos moves 7g7f")
-assert normalized == "position startpos moves 7g7f"
+assert normalized == "lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2"
 ```
 
 ### `Board` および `Record` との連携

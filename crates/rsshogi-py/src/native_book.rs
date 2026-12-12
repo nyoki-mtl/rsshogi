@@ -285,6 +285,17 @@ impl PyNativeBook {
     fn get(&self, board: &PyBoard) -> PyResult<Option<PyNativeBookEntry>> {
         Ok(self.inner.get(&board.position).map_err(error)?.map(|inner| PyNativeBookEntry { inner }))
     }
+    /// Look up the position directly, then with a 180-degree rotation and color swap.
+    ///
+    /// Direct entries take precedence even when empty. Returned keys and moves match
+    /// the queried orientation; scores, depths, and display order are preserved.
+    fn get_with_flipped(&self, board: &PyBoard) -> PyResult<Option<PyNativeBookEntry>> {
+        Ok(self
+            .inner
+            .get_with_flipped(&board.position)
+            .map_err(error)?
+            .map(|inner| PyNativeBookEntry { inner }))
+    }
     fn record(&self, board: &PyBoard) -> PyResult<Option<PyNativeBookPosition>> {
         Ok(self
             .inner

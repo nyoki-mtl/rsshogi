@@ -95,6 +95,7 @@ impl Square {
         let ar = if dr < 0 { -dr } else { dr };
         if af > ar { af } else { ar }
     }
+    /// 盤面を 180 度回転した升を返す。`Square::NONE` はそのまま返す。
     #[must_use]
     pub const fn flip(self) -> Self {
         flip(self)
@@ -104,13 +105,19 @@ impl Square {
         value.parse().ok()
     }
 
+    /// 段を保って筋を左右反転する。`Square::NONE` はそのまま返す。
     #[must_use]
     pub const fn mirror_file(self) -> Self {
-        Self::from_file_rank(File::new(8 - self.file().raw()), self.rank())
+        if self.is_none() {
+            self
+        } else {
+            Self::from_file_rank(File::new(8 - self.file().raw()), self.rank())
+        }
     }
+    /// USI の升表記を返す。`Square::NONE` は `"none"` を返す。
     #[must_use]
     pub fn to_usi(self) -> String {
-        self.to_string()
+        if self.is_none() { "none".to_owned() } else { self.to_string() }
     }
 }
 impl FromStr for Square {
@@ -285,9 +292,10 @@ impl<'a, T, const N: usize> IntoIterator for &'a SquareTable<T, N> {
         self.0.iter()
     }
 }
+/// 盤面を 180 度回転した升を返す。`Square::NONE` はそのまま返す。
 #[must_use]
 pub const fn flip(square: Square) -> Square {
-    Square::new(80 - square.raw())
+    if square.is_none() { square } else { Square::new(80 - square.raw()) }
 }
 #[must_use]
 pub const fn is_promotable_move(color: super::Color, from: Square, to: Square) -> bool {
@@ -332,6 +340,14 @@ mod tests {
     fn from_str_accepts_none_and_reports_python_compatible_errors() {
         assert_eq!(Square::from_str("none"), Ok(Square::NONE));
         assert_eq!(Square::from_str("1j"), Err("invalid USI square"));
+    }
+
+    #[test]
+    fn absent_square_roundtrips_and_survives_symmetry() {
+        let square = Square::NONE;
+        assert_eq!(Square::from_usi(&square.to_usi()), Some(square));
+        assert_eq!(square.flip(), square);
+        assert_eq!(square.mirror_file(), square);
     }
 
     #[test]

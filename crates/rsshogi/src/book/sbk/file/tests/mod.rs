@@ -20,7 +20,7 @@ fn scan_result(bytes: &[u8], streaming: bool) -> String {
 #[test]
 fn file_scan_matches_slice_scan_and_truncations() {
     let mut bytes = field(FIELD_SBOOK_AUTHOR, "著者".as_bytes());
-    bytes.extend(field(FIELD_SBOOK_STATE, &[8, 37, 8, 42, 0xff]));
+    bytes.extend(field(FIELD_SBOOK_STATE, &[8, 37, 8, 42]));
     bytes.extend(field(100, &[0xff; 1024]));
     bytes.extend(field(FIELD_SBOOK_DESCRIPTION, b"description"));
     bytes.extend(field(FIELD_SBOOK_STATE, &[16, 1]));
@@ -39,6 +39,29 @@ fn file_scan_matches_slice_scan_and_truncations() {
 }
 
 #[test]
+fn both_scanners_reject_overflowing_varints_and_tags() {
+    let mut overflow = vec![0x80; 9];
+    overflow.push(2);
+    let mut large_tag = Vec::new();
+    write_varint(&mut large_tag, 1 << 32);
+    large_tag.push(0);
+    for bytes in [
+        [vec![0x0a], overflow.clone()].concat(),
+        field(FIELD_SBOOK_STATE, &[vec![8], overflow].concat()),
+        large_tag,
+    ] {
+        assert!(matches!(scan_sbook_bytes(&bytes), Err(BookError::InvalidFormat(_))));
+        assert!(matches!(scan_file(&mut Cursor::new(bytes)), Err(BookError::InvalidFormat(_))));
+    }
+
+    let mut valid = Vec::new();
+    write_varint(&mut valid, u64::from(u32::MAX) - 7);
+    write_varint(&mut valid, u64::MAX);
+    scan_sbook_bytes(&valid).unwrap();
+    scan_file(&mut Cursor::new(valid)).unwrap();
+}
+
+#[test]
 fn file_scan_matches_slice_scan_malformed_wire() {
     for bytes in [
         vec![0],
@@ -50,6 +73,7 @@ fn file_scan_matches_slice_scan_malformed_wire() {
         field(FIELD_SBOOK_STATE, &[0]),
         field(FIELD_SBOOK_STATE, &[0x0b]),
         field(FIELD_SBOOK_STATE, &[8, 0x80]),
+        field(FIELD_SBOOK_STATE, &[8, 37, 8, 42, 0xff]),
         field(FIELD_SBOOK_STATE, &[0x12, 5, 0]),
     ] {
         assert_eq!(scan_result(&bytes, true), scan_result(&bytes, false), "{bytes:?}");
@@ -57,7 +81,7 @@ fn file_scan_matches_slice_scan_malformed_wire() {
 }
 
 #[test]
-fn file_scan_seeks_over_state_payload_after_first_id() {
+fn file_scan_skips_large_fields_between_ids() {
     struct SmallReads(Cursor<Vec<u8>>);
     impl Read for SmallReads {
         fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
@@ -71,10 +95,11 @@ fn file_scan_seeks_over_state_payload_after_first_id() {
         }
     }
     let mut payload = vec![8, 37];
-    payload.resize(1024 * 1024, 0xff);
+    payload.extend(field(100, &vec![0xff; 1024 * 1024]));
+    payload.extend([8, 42]);
     let bytes = field(FIELD_SBOOK_STATE, &payload);
     let scan = scan_file(&mut SmallReads(Cursor::new(bytes))).expect("scan large state");
-    assert_eq!(scan.states[0].state_id, Some(37));
+    assert_eq!(scan.states[0].state_id, Some(42));
     assert_eq!(scan.states[0].payload_bytes, payload.len());
 }
 

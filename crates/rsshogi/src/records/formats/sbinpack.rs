@@ -51,6 +51,9 @@ pub fn decode_uleb128_u32_bounded(input: &[u8], offset: &mut usize, end: usize) 
     while *offset < end && shift < 32 {
         let byte = input[*offset];
         *offset += 1;
+        if shift == 28 && byte > 0x0f {
+            return None;
+        }
         value |= u32::from(byte & 0x7f) << shift;
         if (byte & 0x80) == 0 {
             return Some(value);
@@ -96,7 +99,7 @@ pub enum SbinpackError {
     MissingEval(usize),
     /// metadata が v2 の上限を超えている。
     MetadataTooLarge { len: usize, max: usize },
-    /// 1 チェーンの手数が `u16` の上限を超えている。
+    /// 1 チェーンの手数、または開始手数とチェーン長の合計が `u16` の上限を超えている。
     TooManyMoves(usize),
     /// チャンク payload が `u32` の上限を超えている。
     ChunkTooLarge(usize),
@@ -359,6 +362,9 @@ impl<B: AsRef<[u8]>> SbinpackDecoder<B> {
         self.cursor = count_end;
 
         let (result, stem_ply) = unpack_ply_result(ply_result);
+        if let Err(error) = check_chain_ply(stem_ply, move_count) {
+            return self.fail(error);
+        }
         let stem = SbinpackStem { packed_sfen, score, best_move, ply_result };
         let metadata = &self.input.as_ref()[metadata_start..metadata_end];
         if visitor(SbinpackDecodeEvent::ChainStart { stem, metadata, move_count, result })
@@ -422,7 +428,9 @@ impl<B: AsRef<[u8]>> SbinpackDecoder<B> {
             result: state.result,
             ply_index,
         });
-        state.position.apply_move32(mv);
+        if state.position.try_apply_move32(mv).is_err() {
+            return self.fail(SbinpackError::InvalidMoveIndex(u32::from(move_index)));
+        }
         Ok(())
     }
 
@@ -467,7 +475,7 @@ fn chain_from_position(
         let mv16 = mv_record.mv;
         let mv = current.move32_from_move(mv16);
         sbin_moves.push(SbinpackMove { mv, eval: eval.to_i32() });
-        current.apply_move(mv16);
+        current.try_apply_move32(mv).map_err(|_| SbinpackError::UnencodableMove(mv))?;
     }
 
     let best_move = moves.first().map(|entry| entry.mv).unwrap_or(Move::MOVE_NONE);
@@ -663,6 +671,13 @@ pub fn unpack_ply_result(value: u16) -> (Option<GameResult>, u16) {
     (result, ply)
 }
 
+fn check_chain_ply(stem_ply: u16, move_count: u16) -> Result<(), SbinpackError> {
+    stem_ply
+        .checked_add(move_count)
+        .map(|_| ())
+        .ok_or(SbinpackError::TooManyMoves(usize::from(stem_ply) + usize::from(move_count)))
+}
+
 #[must_use]
 pub fn game_result_from_u8(value: u8) -> Option<GameResult> {
     match value {
@@ -745,10 +760,13 @@ fn serialize_chain(chain: &SbinpackChain, out: &mut Vec<u8>) -> Result<(), Sbinp
 
     let count = u16::try_from(chain.moves.len())
         .map_err(|_| SbinpackError::TooManyMoves(chain.moves.len()))?;
+    let (_, stem_ply) = unpack_ply_result(chain.stem.ply_result);
+    check_chain_ply(stem_ply, count)?;
     out.extend_from_slice(&count.to_le_bytes());
 
     let mut pos = Position::empty();
-    let _ = pos.set_packed_sfen(&chain.stem.packed_sfen, false, 0);
+    pos.set_packed_sfen(&chain.stem.packed_sfen, false, stem_ply)
+        .map_err(SbinpackError::PackedSfen)?;
     let mut prev_norm = i32::from(chain.stem.score);
     for (ply_index, entry) in chain.moves.iter().enumerate() {
         let move_index =
@@ -758,7 +776,7 @@ fn serialize_chain(chain: &SbinpackChain, out: &mut Vec<u8>) -> Result<(), Sbinp
             normalize_eval_for_delta(entry.eval, ply_index).ok_or(SbinpackError::EvalOverflow)?;
         encode_score_delta(prev_norm, current_norm, out)?;
         prev_norm = current_norm;
-        pos.apply_move32(entry.mv);
+        pos.try_apply_move32(entry.mv).map_err(|_| SbinpackError::UnencodableMove(entry.mv))?;
     }
     Ok(())
 }
@@ -787,12 +805,15 @@ fn deserialize_chain(
         return Err(SbinpackError::Truncated);
     }
 
-    let count = u16::from_le_bytes([input[cursor], input[cursor + 1]]) as usize;
+    let count = u16::from_le_bytes([input[cursor], input[cursor + 1]]);
     cursor += 2;
+    let (_, stem_ply) = unpack_ply_result(ply_result);
+    check_chain_ply(stem_ply, count)?;
 
     let mut pos = Position::empty();
-    pos.set_packed_sfen(&packed, false, 0).map_err(SbinpackError::PackedSfen)?;
+    pos.set_packed_sfen(&packed, false, stem_ply).map_err(SbinpackError::PackedSfen)?;
 
+    let count = usize::from(count);
     let mut moves = Vec::with_capacity(count);
     let mut prev_norm = i32::from(score);
     for ply_index in 0..count {
@@ -813,7 +834,7 @@ fn deserialize_chain(
             .ok_or(SbinpackError::EvalOverflow)?;
         moves.push(SbinpackMove { mv, eval });
         prev_norm = current_norm;
-        pos.apply_move32(mv);
+        pos.try_apply_move32(mv).map_err(|_| SbinpackError::InvalidMoveIndex(move_index))?;
     }
 
     Ok((
@@ -982,6 +1003,21 @@ mod tests {
         let mut offset = 0;
         assert_eq!(decode_uleb128_u32_bounded(&[0x80], &mut offset, 1), None);
         assert_eq!(offset, 1);
+    }
+
+    #[test]
+    fn bounded_varint_rejects_values_larger_than_u32() {
+        let mut offset = 0;
+        assert_eq!(
+            decode_uleb128_u32_bounded(&[0x80, 0x80, 0x80, 0x80, 0x10], &mut offset, 5),
+            None
+        );
+
+        let mut offset = 0;
+        assert_eq!(
+            decode_uleb128_u32_bounded(&[0xff, 0xff, 0xff, 0xff, 0x0f], &mut offset, 5),
+            Some(u32::MAX)
+        );
     }
 
     #[test]
@@ -1184,6 +1220,33 @@ mod tests {
             serialize_file(&[chain]),
             Err(SbinpackError::TooManyMoves(len)) if len == usize::from(u16::MAX) + 1
         ));
+    }
+
+    #[test]
+    fn chain_replay_rejects_ply_overflow_before_reading_moves() {
+        let mut chain = sample_chain(SbinpackMetadata::default());
+        let mut bytes = serialize_file(std::slice::from_ref(&chain)).unwrap();
+        let stem_ply = 1023;
+        let overflowing_count = u16::MAX - stem_ply + 1;
+        let ply_result = pack_ply_result(GameResult::BlackWin, stem_ply);
+        bytes[44..46].copy_from_slice(&ply_result.to_le_bytes());
+        bytes[47..49].copy_from_slice(&overflowing_count.to_le_bytes());
+        chain.stem.ply_result = ply_result;
+        chain.moves.resize(usize::from(overflowing_count), chain.moves[0]);
+        let is_overflow =
+            |err| matches!(err, SbinpackError::TooManyMoves(n) if n == usize::from(u16::MAX) + 1);
+
+        assert!(check_chain_ply(stem_ply, overflowing_count - 1).is_ok());
+        assert!(is_overflow(serialize_file(&[chain]).unwrap_err()));
+        assert!(is_overflow(deserialize_file(&bytes).unwrap_err()));
+        let mut decoder = SbinpackDecoder::new(bytes);
+        assert!(matches!(decoder.decode_next_with(|_| {}), Some(Ok(()))));
+        let error = decoder
+            .decode_next_with(|_| panic!("invalid chain must not emit an event"))
+            .unwrap()
+            .unwrap_err();
+        assert!(is_overflow(error));
+        assert!(decoder.decode_next_with(|_| {}).is_none());
     }
 
     #[test]
