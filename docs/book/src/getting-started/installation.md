@@ -2,30 +2,36 @@
 
 ## Python パッケージの導入
 
-Python 3.10 以降に対応する。
-通常の環境では標準パッケージ `rsshogi` をインストールする。
+Python 3.10 以降が必要です。
+利用する Python 環境で標準パッケージ `rsshogi` をインストールします。
 
 ```console
 python -m pip install rsshogi
 ```
 
-### Apple Silicon と Linux AArch64
+### 配布済み wheel を使う
 
-Apple Silicon 搭載 Mac と Linux AArch64 でも、標準パッケージ `rsshogi` を同じコマンドでインストールできる。
-対応する wheel があれば、Rust のビルド環境は不要である。
-NEON による利き判定は標準ビルドに含まれ、専用パッケージや追加の設定は不要である。
+標準版の wheel は Windows x86_64、macOS（Intel と Apple Silicon）、Linux（x86_64 と AArch64）向けに配布しています。
+利用する Python とプラットフォームに合う wheel があれば、コンパイラの準備なしでインストールできます。
+配布ファイルは [PyPI の標準版](https://pypi.org/project/rsshogi/#files)で確認できます。
+
+wheel がなくソース配布物からビルドする場合は、Rust 1.95 以降と、ビルド対象に対応した C コンパイラが必要です。
 
 ### AVX2 最適化版（x86_64 CPU 向け）
 
-AVX2 命令に対応する x86_64 CPU 環境では、AVX2 命令を有効化してビルドされた `rsshogi-avx2` を選択できる。
+AVX2 命令に対応する x86_64 環境では、AVX2 を有効にした `rsshogi-avx2` を選べます。
+バインディングと Rust コアの双方で AVX2 を有効にしたビルドです。
+配布ファイルは [PyPI の AVX2 版](https://pypi.org/project/rsshogi-avx2/#files)で確認できます。
 
 ```console
 python -m pip install rsshogi-avx2
 ```
 
 > [!IMPORTANT]
-> `rsshogi` と `rsshogi-avx2` はどちらも同じ `rsshogi` モジュール名で展開されるため、同一の仮想環境に両方を同時インストールしてはならない。
-> パッケージを切り替える際は、必ず既存のパッケージをアンインストールしてから入れ直す。
+> どちらの配布パッケージも `import rsshogi` で使います。
+> モジュールのファイルが重複するため、仮想環境ごとに片方だけをインストールしてください。
+
+同じ環境で標準版から AVX2 版へ切り替える場合は、いったん両方をアンインストールします。
 
 ```console
 python -m pip uninstall -y rsshogi rsshogi-avx2
@@ -40,14 +46,16 @@ import rsshogi
 print(rsshogi.__version__)
 ```
 
----
-
 ## Rust クレートの導入
 
-Rust 1.95 以降（Edition 2024）が必要である。
-`book` feature は Zstandard の C 実装をビルドするため、対象環境に対応する C コンパイラも必要である。
-Python パッケージを sdist からビルドする場合も同様であり、配布済み wheel のインストールには不要である。
-`Cargo.toml` の `[dependencies]` に `rsshogi` を追加する。
+Rust 1.95 以降が必要です。
+Cargo プロジェクトのディレクトリで依存関係を追加します。
+
+```console
+cargo add rsshogi
+```
+
+`Cargo.toml` に直接書く場合は、`[dependencies]` に次の行を追加します。
 
 ```toml
 [dependencies]
@@ -56,24 +64,23 @@ rsshogi = "1.7.6"
 
 ### 用途別の Feature フラグ指定
 
-`rsshogi` はデフォルト（`default = []`）では盤面操作、合法手生成、1 手詰め判定のみを有効にし、外部依存を最小限に抑えている。
-用途に応じて必要な Feature フラグを有効化する。
+デフォルトの構成で、盤面と指し手の基本型、SFEN の読み書き、局面操作、合法手生成、1 手詰め判定を利用できます。
+定跡機能の `book` を有効にすると Zstandard の C 実装がビルドされるため、対象環境に対応した C コンパイラも必要です。
 
 | 用途 | `Cargo.toml` の設定例 |
 |---|---|
-| **USI 将棋エンジン（64-bit ハッシュ）** | `rsshogi = "1.7.6"` |
-| **USI 将棋エンジン（128-bit ハッシュ + 定跡参照）** | `rsshogi = { version = "1.7.6", features = ["hash-128", "book"] }` |
-| **棋譜変換、定跡構築、教師データ生成ツール** | `rsshogi = { version = "1.7.6", features = ["records", "book"] }` |
-| **AlphaZero 系探索（Policy ラベルのみ利用）** | `rsshogi = { version = "1.7.6", features = ["policy-labels"] }` |
-| **盤面エディタ、GUI バックエンド（局面検証 + SVG）** | `rsshogi = { version = "1.7.6", features = ["validation", "svg", "records"] }` |
-| **全機能の有効化** | `rsshogi = { version = "1.7.6", features = ["python-data", "hash-128"] }` |
+| 盤面、合法手、1 手詰め | `rsshogi = "1.7.6"` |
+| 128 ビットの Zobrist キーと定跡の参照 | `rsshogi = { version = "1.7.6", features = ["hash-128", "book"] }` |
+| 棋譜変換、定跡構築、学習データの入出力 | `rsshogi = { version = "1.7.6", features = ["records", "book"] }` |
+| Policy ラベルの変換 | `rsshogi = { version = "1.7.6", features = ["policy-labels"] }` |
+| 局面検証と SVG 描画 | `rsshogi = { version = "1.7.6", features = ["validation", "svg"] }` |
 
-各 Feature が有効化するモジュールと依存クレートの詳細は [全体アーキテクチャの Cargo Feature フラグ一覧](../architecture.md#cargo-feature-フラグ一覧) を参照。
+機能と依存関係の対応は [Cargo Feature フラグ一覧](../architecture.md#cargo-feature-フラグ一覧)で確認できます。
 
 ### Git リポジトリからの導入
 
-公開リポジトリの最新コミットを利用する場合は `git` を指定する。
-ビルドの再現性を保つため、`rev` または `tag` の固定を推奨する。
+Git リポジトリのソースを使うときは `git` を指定します。
+同じソースでビルドできるよう、`rev` でコミットを指定するか、次の例のように `tag` でリリースを選びます。
 
 ```toml
 [dependencies]
@@ -82,5 +89,4 @@ rsshogi = { git = "https://github.com/nyoki-mtl/rsshogi", tag = "v1.7.6", featur
 
 ## 次のステップ
 
-- [クイックスタート](quickstart.md)：局面の作成、指し手の適用、合法手生成、棋譜の読み書き。
-- [実践レシピ集](examples.md)：対局シミュレーション、探索、棋譜の一括処理、局面分析のコード例。
+最初の局面を作って指す手順は [クイックスタート](quickstart.md)を参照してください。

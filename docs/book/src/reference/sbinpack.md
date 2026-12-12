@@ -16,7 +16,9 @@
 
 ## 1. ワイヤーレイアウト仕様
 
-`sbinpack` ファイルは 1 個以上のチャンク（`Chunk`）を連結したストリームであり、各チャンクは 8 バイトのチャンクヘッダと 0 個以上のチェーン（`Chain`）で構成される。
+`sbinpack` ファイルはチャンク（`Chunk`）を連結したストリームである。
+各チャンクは 8 バイトのヘッダーと 0 個以上のチェーン（`Chain`）で構成される。
+空の入力はチェーン 0 件として読み込まれる。
 
 ```text
 File  = Chunk*
@@ -58,16 +60,17 @@ Chain = SbinpackStem (38 bytes)
 | `0x00` | 32B | `[u8; 32]` | `packed_sfen` | チェーン先頭局面の 32 バイト `PackedSfen`。 |
 | `0x20` | 2B | `i16` LE | `score` | 先頭局面の評価値（手番視点、単位：cp）。 |
 | `0x22` | 2B | `u16` LE | `best_move_u16` | 先頭局面の 16-bit 指し手（`rsshogi::Move::raw()`）。 |
-| `0x24` | 2B | `u16` LE | `ply_result` | 下位 10 ビット（bits `0..=9`）が先頭局面の手数 `ply`（`0..=1023`、超過時は `1023` に飽和）、上位 6 ビット（bits `10..=15`）が `GameResult` の数値表現（`0..=63`）。 |
+| `0x24` | 2B | `u16` LE | `ply_result` | 下位 10 ビット（bits `0..=9`）が先頭局面の手数 `ply`（`0..=1023`、超過時は `1023` に飽和）、上位 6 ビット（bits `10..=15`）が `GameResult` の列挙値。 |
 
 ### `Record` との相互変換における `SbinpackStem` の扱い
 
 - **`Record` から `sbinpack` への変換時**：チェーンの指し手列 `moves` が 1 手以上ある場合は先頭手 `moves[0].mv` が `stem.best_move_u16` に格納され、0 手（空手順）の場合は `Move::MOVE_NONE`（`0`）が格納される。`stem.score` には呼び出し側が指定した `stem_score`（既定値 `0`）が格納される。
-- **`sbinpack` から `Record` への変換時**：`stem.packed_sfen` と `ply_result` から初期局面と対局結果が復元されるが、`stem.score` および `stem.best_move_u16` は `Record` 側にはコピーされない（各手の評価値は `MoveText` 内の `EncodedScore` から復元される）。
+- **`sbinpack` から `Record` への変換時**：`stem.packed_sfen` と `ply_result` から初期局面と対局結果を復元する。結果コードが未定義の場合、Python の `Record` への変換では `GameResult.INVALID` になる。各手と評価値は手順の符号列から復元し、`stem.score` と `stem.best_move_u16` は棋譜の注釈や指し手には追加しない。
 
 ## 2. 指し手の符号化（`EncodedMove`）と決定的オーダリング
 
-各局面における指し手は、`MoveListGen::<LegalAll>` で生成されたすべての通常合法手を以下の **v1.0.0 決定的オーダリング規則** でソートした際の 0 始まりインデックス（`u16`）を ULEB128 で可変長符号化したものである。
+各指し手は、直前の局面の通常合法手（`MoveListGen::<LegalAll>`）を以下の規則で並べたときの 0 始まりの添字で表す。
+添字は `u16` の値を ULEB128 で符号化する。
 
 ### 合法手ソートキーの優先順位（昇順）
 
@@ -82,7 +85,7 @@ Chain = SbinpackStem (38 bytes)
 8. **移動元（`from`）の筋**：盤上移動について、手番視点で正規化した後の中央筋を優先（`5, 4, 6, 3, 7, 2, 8, 1, 9` 筋の順）。
 9. **タイブレーク**：`mv.to_move().raw()` の昇順。
 
-出現頻度の高い手（歩や銀の前進、中央付近の着手など）に小さいインデックスが割り当てられるため、ほとんどの合法手インデックスが 1 バイト（`0..=127`）の ULEB128 に収まる。
+添字 `0..=127` は 1 バイトに収まり、`128` 以上には複数バイトを使う。
 
 ## 3. 評価値差分の符号化（`EncodedScore`）
 
@@ -105,13 +108,16 @@ zigzag(x)   = ((x << 1) ^ (x >> 31)) as u32
 unzigzag(u) = ((u >> 1) as i32) ^ -((u & 1) as i32)
 ```
 
-形勢が急変しない通常の対局では、パリティ正規化後の隣接評価値差分 `delta_i` が `0` 付近の小さな値に集中するため、高い圧縮率が得られる。
+パリティ正規化で手番交代による符号反転を打ち消すと、近い評価値を小さな差分で表せる。
+符号反転や差分計算、読み込み時の差分加算が `i32` の範囲を超える場合は `SbinpackError::EvalOverflow` を返す。
 
 ## 4. コード例
 
 ### Python
 
-Python では `Record` のメソッドに加えて、`rsshogi.record` モジュールで複数局やファイル単位の読み書き関数を提供している。
+Python で単一チェーンを `Record` にするには `Record.from_sbinpack` を使う。
+本手順と変化手順を別のチェーンとして書き出した場合や複数局を格納した場合は、`decode_sbinpack` または `decode_sbinpack_file` を使う。
+これらの関数はチェーンごとに独立した `Record` とメタデータを返す。
 
 ```python
 from rsshogi.record import EngineInfo, GameResult, MoveEntry, Record, SpecialMoveEntry

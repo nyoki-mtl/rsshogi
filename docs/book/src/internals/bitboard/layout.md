@@ -11,14 +11,14 @@
 
 ```rust
 #[repr(C, align(16))]
-#[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
+#[derive(Copy, Clone)]
 pub struct Bitboard {
     p: [u64; 2],
 }
 ```
 
-- **`#[repr(C, align(16))]`**：構造体全体を 16 バイト（128 ビット）境界に整列させる。これにより x86_64 の SSE2 / SSE4.1 や AArch64 の NEON において、128 ビット SIMD レジスタ（`__m128i`）へのロードとストアがキャッシュラインを跨がず単一命令で実行される。
-- **正規表現としての `[u64; 2]`**：`union` による型パニング（type-punning）を使わず、`[u64; 2]` を唯一のストレージ表現としている。これにより Miri による未定義動作検査や `const fn` 内でのコンパイル時評価と完全に両立する。
+- **`#[repr(C, align(16))]`** は `Bitboard` を 16 バイト境界に整列させる。SSE2 経路での変換は、初期化済みの連続した 16 バイトを整列要件のないロードとストアで扱う。
+- 格納形式は `[u64; 2]` である。SIMD 経路もこの 2 要素を読み書きする。
 
 ---
 
@@ -61,7 +61,7 @@ pub struct Bitboard {
 ### 1. 縦方向スライダ（香車・飛車の縦）の利きが連続ビット区間になる
 
 縦型レイアウトでは、同一筋の 9 マスが 9 ビットの連続領域に並ぶ。
-そのため、香車や飛車の縦方向の利き（たとえば以下の盤面における 5 九の先手香から 5 五までの 4 マス）は **`bit 40, 41, 42, 43` の連続ビット区間** となり、対象筋の 9 ビット占有状態をシフトとマスク（`(p[part] >> shift) & 0x1ff`）で切り出すだけで `FILE_ATTACKS` テーブルを直接引ける。
+そのため、香車や飛車の縦方向の利き（たとえば以下の盤面における 5 九の先手香から遮蔽駒がいる 5 四までの 5 マス）は **`bit 39..=43` の連続ビット区間** となり、対象筋の 9 ビット占有状態をシフトとマスク（`(p[part] >> shift) & 0x1ff`）で切り出すだけで `FILE_ATTACKS` テーブルを直接引ける。
 
 <div id="layout-lance-demo" style="width:550px;height:510px;margin:1rem auto;border:1px solid #ddd;"></div>
 <script src="../../assets/shogi-board.js"></script>
@@ -72,13 +72,13 @@ pub struct Bitboard {
   const board = new ShogiBoardAdapter();
   board.mount(root);
   board.setOptions({ showHands: false });
-  board.setPositionFromSFEN('9/9/9/4P4/9/9/9/9/4L4 b - 1');
+  board.setPositionFromSFEN('9/9/9/4p4/9/9/9/9/4L4 b - 1');
   board.goTo(0);
   board.setArrows([
-    { from: '5i', to: '5e', color: 'rgba(0,120,215,0.7)', width: 1.5 },
+    { from: '5i', to: '5d', color: 'rgba(0,120,215,0.7)', width: 1.5 },
   ]);
   const lanceRange = [];
-  for (let r = 4; r < 8; r++) lanceRange.push(4 * 9 + r);
+  for (let r = 3; r < 8; r++) lanceRange.push(4 * 9 + r);
   board.highlightSquares(lanceRange);
   board.setCircles([
     { square: '5d', color: 'rgba(220,50,50,0.7)', width: 1.5 },
@@ -139,7 +139,7 @@ Bit:  63................18   17..9     8..0
                            (sq72..) (sq63..)
 ```
 
-各要素の有効ビットマスクは以下の定数として定義されており、ビット反転やシフト演算の際には盤外ビットが常に `0` に保たれる。
+各要素の有効ビットマスクは以下の定数として定義されており、`from_parts` や盤上集合の補集合で盤外ビットを落とすために使う。`decrement` のように 128 ビットの整数演算を行う内部処理では、盤外ビットを含む中間値が生じ得る。
 
 ```rust
 const BOARD_MASK_LOW: u64 = 0x7FFF_FFFF_FFFF_FFFF;  // 下位 63 ビット (1〜7 筋)
@@ -191,8 +191,8 @@ const BOARD_MASK_HIGH: u64 = 0x0000_0000_0003_FFFF; // 下位 18 ビット (8〜
 
 | メソッド対 | ビット配置の定義 | 主な用途 |
 | :--- | :--- | :--- |
-| `packed_bits()` / `from_u128(bits)` | `(p[0] & BOARD_MASK_LOW) \| ((p[1] & BOARD_MASK_HIGH) << 63)` | 81 マスがビット `0..=80` に隙間なく連続する表現。`build.rs` のテーブル定数、幾何テーブル（`BETWEEN` / `LINE`）、筋単位のシフト抽出（`>> (file * 9)`）で使用する。 |
-| `raw_bits()` / `from_raw_bits(bits)` | `(p[0] as u128) \| ((p[1] as u128) << 64)` | `p[0]` が下位 64 ビット、`p[1]` がビット `64..=81` にそのまま並ぶ表現（Bit 63 は `0` の隙間）。128 ビット / 256 ビット SIMD レジスタ上のメモリ配置と完全に一致するため、飛車と角の SIMD レイ計算（`attack_tables.rs`）で使用する。 |
+| `packed_bits()` / `from_packed_bits(bits)` | `(p[0] & BOARD_MASK_LOW) \| ((p[1] & BOARD_MASK_HIGH) << 63)` | 81 マスがビット `0..=80` に隙間なく連続する表現。`build.rs` のテーブル定数、幾何テーブル（`BETWEEN` / `LINE`）、筋単位のシフト抽出（`>> (file * 9)`）で使用する。 |
+| `raw_bits()` / `from_raw_bits_unmasked(bits)`（内部用） | `(p[0] as u128) \| ((p[1] as u128) << 64)` | `p[0]` が下位 64 ビット、`p[1]` がビット `64..=81` にそのまま並ぶ表現（Bit 63 は `0` の隙間）。128 ビット / 256 ビット SIMD レジスタ上のメモリ配置と完全に一致するため、飛車と角の SIMD レイ計算（`attack_tables.rs`）で使用する。 |
 
 `packed_bits()` では `Square` のインデックス `0..=80` がそのまま `u128` のビット位置 `0..=80` に一致する。
 一方、`raw_bits()` はメモリ上の `[u64; 2]` とビット位置が 1 対 1 に対応するため、シフト補正（`<< 63` や `>> 63`）を一切介さずに `__m128i` / `__m256i` レジスタへ直接ロードして Qugiy（減算と XOR によるブロッカー検出）およびビット反転（`reverse_bits`）を実行できる。

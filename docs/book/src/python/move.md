@@ -19,8 +19,8 @@ from rsshogi.core import AperyMove, AperyMove32, Board, Move, Move32, to_move
 | `AperyMove` | 16 ビット | `cshogi` / Apery `Move16` 互換 | なし（駒打ちの打つ駒種のみ） | HCPE の `bestMove16` や `cshogi.move16()` との相互変換に使う。 |
 | `AperyMove32` | 32 ビット | `cshogi` / Apery `Move` 互換 | 移動前の駒種（`PieceType`）と取得駒種（`PieceType`） | `cshogi` の 32 ビット指し手との相互変換や取得駒種の参照に使う。 |
 
-`Move` と `AperyMove` は同じ 16 ビット幅だが、成りフラグの位置と駒打ちの表現方法が異なるため、整数値を直接比較してはならない。
-相互変換には必ず `Move.to_apery()` と `AperyMove.to_move()` を使用する。
+`Move` と `AperyMove` は同じ 16 ビット幅だが、成りフラグの位置と駒打ちの表現方法が異なる。
+型をまたいで同じ手を比較するには `Move.to_apery()` と `AperyMove.to_move()` を使用する。
 
 ### ビット構造の違い
 
@@ -45,11 +45,12 @@ Move32 (32 ビット):
 AperyMove (16 ビット):
   bit 15    : 未使用 (0)
   bit 14    : 成りフラグ (1 = 成り)
-  bit 7..13 : 移動元マス (0..80) または駒打ちコード (81 + HandPiece)
+  bit 7..13 : 移動元マス (0..80) または駒打ちコード (81 + PieceType.value - 1)
   bit 0..6  : 移動先マス (0..80)
 
 AperyMove32 (32 ビット):
-  bit 20..27: 取得した駒種 (PieceType)
+  bit 24..31: 未使用 (0)
+  bit 20..23: 取った駒の駒種 (PieceType)
   bit 16..19: 移動前の駒種 (PieceType、駒打ち時は 0)
   bit 0..15 : AperyMove と同一
 ```
@@ -57,7 +58,7 @@ AperyMove32 (32 ビット):
 ## 相互変換マトリクス
 
 4 つの指し手型と USI 文字列の間の変換方法を下表に示す。
-32 ビット型への昇格や取得駒情報の補完には現在局面の `board`（`Board` インスタンス）が必要になる。
+駒情報を付けた 32 ビット型への変換には、指す前の局面を `board`（`Board` インスタンス）として渡す。
 
 | 変換元 \ 変換先 | `Move` | `Move32` | `AperyMove` | `AperyMove32` | USI 文字列 (`str`) |
 |---|---|---|---|---|---|
@@ -98,15 +99,15 @@ assert amv32.to_apery_move() == amv
 | `Cls.from_usi(usi: str)` | `Move`, `Move32`, `AperyMove` | 各インスタンス | USI 文字列から生成する。不正な文字列では `ValueError` を送出する。 |
 | `mv.to_usi()` | 全 4 クラス | `str` | USI 形式の文字列（`"7g7f"`、`"P*5e"`、`"2b2a+"` など）を返す。 |
 
-`Move.from_usi(usi)` と `Move32.from_usi(usi)` は通常の指し手に加えてパス手を表す `"0000"` を受け付け、`MOVE_NULL` を返す。
+`Move.from_usi(usi)` と `Move32.from_usi(usi)` は通常の指し手に加えてパス手を表す `"0000"` と `"null"` を受け付け、`MOVE_NULL` を返す。
 `"resign"`、`"win"`、`"none"` は `Move.from_usi()` では `ValueError` となるため、特殊手トークンも含めて変換したい場合は [`rsshogi.usi.move_from_usi()`](usi.md#定数と指し手変換rsshogiusi) を使用する。
-また `AperyMove.from_usi(usi)` は通常の指し手のみを受け付け、特殊手文字列に対しては `ValueError` を送出する。
+`AperyMove.from_usi(usi)` は解釈した文字列を Apery のビット表現へ変換する。互換形式との受け渡しでは、通常の指し手に用いる。
 
 ### 共通プロパティと判定メソッド
 
 | プロパティ / メソッド | 型 / 戻り値 | 説明 |
 |---|---|---|
-| `from_sq` | `Square` | 移動元のマスを返す。駒打ちや特殊手の場合は移動先や内部コードに依存するため、通常移動時（`not is_drop()` かつ `is_normal()`）に参照する。 |
+| `from_sq` | `Square` | 移動元のマスを返す。盤上の移動を表す手（`is_normal()` かつ `not is_drop()`）で参照する。 |
 | `to_sq` | `Square` | 移動先のマスを返す。 |
 | `dropped_piece_type` | `PieceType \| None` | 駒打ちの場合に打つ駒種を返し、駒打ちでない場合は `None` を返す。 |
 | `move_type` | `MoveType` | `MoveType.NORMAL`、`MoveType.PROMOTION`、`MoveType.DROP` のいずれかを返す。 |
@@ -171,7 +172,7 @@ rsshogi.core.Move(value: int)
 ```
 
 `rsshogi` 標準の 16 ビット指し手クラスである。
-`Board.legal_moves()` の戻り値や `MoveEntry.move`、`BookMove.mv` など、ライブラリ全体で標準の指し手表現として使われる。
+`Board.legal_moves()` の戻り値や `MoveEntry.move`、`NativeCandidate.mv` など、ライブラリ全体で標準の指し手表現として使われる。
 
 ### Move 固有のメソッド
 
@@ -271,7 +272,7 @@ rsshogi.core.AperyMove32(value: int)
 | コンストラクタ | `AperyMove32(value: int) -> AperyMove32` | Apery 32 ビット整数値（`0..=4294967295`）から生成する。 |
 | `to_usi` | `amv32.to_usi() -> str` | USI 文字列に変換する。 |
 | `to_move` | `amv32.to_move() -> Move` | `rsshogi` 標準の 16 ビット `Move` に変換する。 |
-| `to_move32` | `amv32.to_move32(board: Board) -> Move32` | 現在局面 `board` の手番情報を使って `Move32` に変換する。 |
+| `to_move32` | `amv32.to_move32(board: Board) -> Move32` | `board` の駒配置と手番を使って `Move32` に変換する。 |
 | `to_apery_move` | `amv32.to_apery_move() -> AperyMove` | 下位 16 ビットを取り出して `AperyMove` に変換する。 |
 | `is_drop` | `amv32.is_drop() -> bool` | 駒打ちであれば `True` を返す。 |
 | `is_promotion` | `amv32.is_promotion() -> bool` | 成る手であれば `True` を返す。 |
@@ -286,7 +287,7 @@ rsshogi.core.AperyMove32(value: int)
 | `value` | `int` | 32 ビット整数値を返す。 |
 
 `AperyMove32` が保持する駒情報は手番を持たない `PieceType` であり、`Move32` が必要とする色付き駒 `Piece` ではない。
-そのため `amv32.to_move32(board)` で `Move32` へ変換する際には現在局面の `board` を渡す必要がある。
+`amv32.to_move32(board)` は下位 16 ビットから指し手を取り出し、指す前の局面から色付き駒の情報を補う。
 
 ```python
 from rsshogi.core import Board, Move
@@ -295,7 +296,7 @@ board = Board()
 board.apply_usi("7g7f")
 board.apply_usi("3c3d")
 
-# 2 二角成（駒取り＋成り）を AperyMove32 に変換
+# ２二角成（角を取って成る手）を AperyMove32 に変換
 mv = Move.from_usi("8h2b+")
 amv32 = board.apery_move32_from_move(mv)
 

@@ -17,15 +17,15 @@ Rust で実装された高速な将棋コアライブラリ（`rsshogi` クレ�
 
 ### Rust クレート（`rsshogi`）の Cargo feature はどう構成されているか？
 
-Rust クレート `rsshogi` は **デフォルトで最小限のエンジンコアのみを有効にする設計（`default = []`）** となっている。
-棋譜の読み書き、定跡、局面シリアライズ、Policy ラベル、SVG 出力などの機能を使用する場合は、`Cargo.toml` の `features` で明示的に有効化する。
+Rust クレート `rsshogi` の既定 feature は空（`default = []`）で、盤面操作や合法手生成などのコア機能を利用できる。
+棋譜、定跡、局面圧縮などを使う場合は、`Cargo.toml` で用途に応じた feature を指定する。
 
 | Cargo feature 名 | 有効化される機能と依存関係 |
 | :--- | :--- |
 | （指定なし：`default = []`） | 盤面（`Position`）、ビットボード、合法手生成、1 手詰め判定（`mate`）、Zobrist ハッシュ、千日手および入玉宣言判定の最小コア。 |
 | `records` | `Record`、KIF / KI2 / CSA / JKF / USI / SFEN の読み書き、および `HuffmanCodedPosAndEval` (HCPE) / `pack` / `sbinpack` / `sazpack`（`position-serialization`, `initial-positions`, `policy-labels` を含む）。 |
-| `book` | `NativeBook`、`NativeBookEditor`、`YaneuraOuBook`、`YbbBook`、`SbkBook`、`BookDatabase`。 |
-| `position-serialization` | `HuffmanCodedPos` (HCP)、`PackedSfen`、`PackedSfenValue` (PSV)。 |
+| `book` | Native Book、DB2016、YBB、SBK の定跡入出力と変換（`initial-positions`、`position-serialization` を含む）。 |
+| `position-serialization` | `HuffmanCodedPos`（HCP）と `PackedSfen` の局面圧縮。 |
 | `policy-labels` | `rsshogi::labels::policy`（2187 クラス `MoveLabel` および 1496 クラス `CompactMoveLabel`）。 |
 | `initial-positions` | 平手および駒落ち定型初期局面の SFEN / `InitialPosition` サポート。 |
 | `svg` | 盤面の SVG 描画出力。 |
@@ -35,7 +35,7 @@ Rust クレート `rsshogi` は **デフォルトで最小限のエンジンコ�
 
 ```toml
 [dependencies]
-rsshogi = { version = "1.7.0", features = ["records", "book"] }
+rsshogi = { version = "1", features = ["records", "book"] }
 ```
 
 ## 2. 盤面と指し手 API
@@ -58,7 +58,7 @@ rsshogi = { version = "1.7.0", features = ["records", "book"] }
 指し手を適用する前の局面 `board` に対して `board.move32_from_move(mv)` を呼び出す。
 `Move32` の移動後の色付き駒（`Piece`）を補うため、現在局面の盤上駒情報を参照する必要がある。
 捕獲駒は `Move32` 自体には含めず、局面の状態スタックが保持する。
-CSA 文字列（例：`"+7776FU"`）から直接変換する場合は `board.move_from_csa("+7776FU")` または `Move32.from_csa("+7776FU")` を使用する。
+CSA 文字列から変換する場合は、着手前の局面で `board.move_from_csa("+7776FU")` を呼ぶ。
 
 ### `AperyMove32` から `Move32` を復元するには？
 
@@ -69,13 +69,15 @@ CSA 文字列（例：`"+7776FU"`）から直接変換する場合は `board.mov
 
 ### `PackedSfen`、`HCP`、`HCPE`、`PSV` を既存の NumPy 配列やバッファへ直接書き出すには？
 
-各メソッドのキーワード引数 `out` に書き込み可能なバッファ（`bytearray`、`memoryview`、または対応するサイズの `numpy.ndarray`）を指定する。
-`out=None`（既定）のときは新しい `bytes` オブジェクトを返し、`out` を指定したときはバッファへ直接書き込んで `None` を返す。
+各メソッドの `out` に、指定の長さの書き込み可能な `bytearray`、1 次元の `uint8` 配列、または対応する dtype の 1 要素の構造化配列を渡す。
+`out=None`（既定）なら `bytes` を返す。書き込みが成功した場合の戻り値は `None` となる。
 
 - **`board.to_packed_sfen(out=buf)`**：32 バイト（`uint8[32]` または `rsshogi.numpy.PackedSfen`）。
-- **`board.to_psv(score, move, game_ply=None, game_result=0, out=buf)`**：40 バイト（`uint8[40]` または `rsshogi.numpy.PackedSfenValue`）。
+- **`board.to_psv(mv=move, score=score, game_result=result, out=buf)`**：40 バイト（`uint8[40]` または `rsshogi.numpy.PackedSfenValue`）。
 - **`board.to_hcp(out=buf)`**：32 バイト（`uint8[32]` または `rsshogi.numpy.HuffmanCodedPos`）。
-- **`board.to_hcpe(best_move, score, game_result, out=buf)`**：38 バイト（`uint8[38]` または `rsshogi.numpy.HuffmanCodedPosAndEval`）。
+- **`board.to_hcpe(best_move=move, score=score, game_result=result, out=buf)`**：38 バイト（`uint8[38]` または `rsshogi.numpy.HuffmanCodedPosAndEval`）。
+
+整数で渡す勝敗コードの意味はメソッドごとに異なる。詳細は [学習用バイナリ仕様](formats/training-binaries.md) を参照。
 
 ### USI 指し手リストから簡単に `Record` を作るには？
 
@@ -84,8 +86,9 @@ CSA 文字列（例：`"+7776FU"`）から直接変換する場合は `board.mov
 
 ### `GameResult` から終局特殊手（`SpecialMoveEntry`）を自動生成するには？
 
-`SpecialMoveEntry.from_result(result, time_ms=None, comment=None)` を使用する。
-`GameResult.BLACK_WIN` や `GameResult.DRAW_BY_REPETITION` などを渡すと、対応する `SpecialMove`（投了、千日手、入玉宣言勝ちなど）を自動選択して `SpecialMoveEntry` を生成する。
+`SpecialMoveEntry.from_result(result, time_ms=None, comment=None, raw=None)` を使用する。
+例えば `GameResult.BLACK_WIN` は投了、`GameResult.DRAW_BY_REPETITION` は千日手に対応する。
+詰みなど終局理由を明示したい場合は、`SpecialMoveEntry("MATE", result)` のように種別を指定する。
 
 ## 4. 例外とトラブルシューティング
 

@@ -1,7 +1,8 @@
 # 定跡アーキテクチャ
 
-定跡は Native Book v4、外部形式の reader、変換用の所有 IR に分ける。
-評価値による採択や抽選は利用側のエンジンが行う。
+Rust では `book` feature を有効にして定跡を扱う。
+次の表から、検索、編集、構築、外部形式への書き出しに使う型を選べる。
+Python から使える操作は [定跡の Python API](../../python/book.md) を参照。
 
 | 用途 | 型 | 契約 |
 | --- | --- | --- |
@@ -9,11 +10,15 @@
 | 編集と保存 | `NativeBookEditor` | 1 writer の排他、局面 snapshot の追記、明示的な compaction |
 | 初期構築 | `NativeBookBuilder` | 任意順の順次入力、メモリ予算付き外部 sort、新規出力 |
 | 外部形式の参照 | `YaneuraOuBook` / `YbbBook` / `SbkBook` | 各形式の値と意味を保持する concrete reader |
+| DB2016 の出力 | `YaneuraOuDb2016Writer` / `BookDatabase::write_yaneuraou_db2016` | 整列済み局面の逐次出力、または全件を検査して整列したうえで出力 |
 | YBB の出力 | `YbbWriter` / `BookDatabase::write_ybb` | 整列済み行の逐次出力、または所有 IR の検査とソート。情報破棄は明示指定 |
+| SBK の出力 | `BookDatabase::write_sbk` | 局面 ID と候補手の遷移先を全件から再構築 |
 | 変換用 IR | `BookDatabase` | SFEN と形式固有情報を持つ所有データ。全件ロードは明示的に行う |
 | 外部形式の差分保存 | `BookDatabasePatch` と各 reader の `write_*_with_patch` | 変更局面だけを所有し、DB2016、SBK、YBB 全体を逐次出力する |
 
-外部形式の差分保存は、元 reader の上に局面の置換と削除を重ねる。
+## 外部形式の差分保存
+
+外部形式の差分保存は、元の reader が読む局面に置換と削除を重ね、別の出力へ書き出す。
 差分保存は Rust API であり、Python bindings には公開しない。
 差分は手数を除いた正規化 SFEN で識別し、同じ局面への最後の操作を保持する。
 `upsert_entry` は候補手とメタデータを含む局面全体を置換するため、値の一部だけを変更する場合も、保持する内容を揃えて渡す。
@@ -79,7 +84,11 @@ assert!(book.get(&position)?.is_some());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`NativeBook::entries()` と `records()` はキー順の streaming iterator。前者は検索データのみ、後者はコメント込みの snapshot を返す。`NativeBookEditor::records()` は未保存の編集も含む。`write_to` は未保存の変更を含む snapshot を新規出力し、`write_to_with_replace` は明示的な置換にも対応する。保存先の writer ロックも取得する。
+`NativeBook::entries()` は検索データを、`records()` はコメント込みの局面をキー順に返す。
+`NativeBookEditor::records()` は未保存の編集も反映する。
+`write_to` は未保存の変更を含むスナップショットを新規ファイルに書き出す。
+`write_to_with_replace` では既存の保存先の置換も明示できる。
+いずれも保存先の書き込みロックを取得する。
 
 完全検証は `validate_full` で行う。ログの不正箇所を飛び越えず、既に上書きされた古い snapshot の本文も検査する。`recover_tail` は正常な開始ヘッダーがある未完了 tail だけを保全付きで復旧し、`salvage_prefix` は原本を保持して検証済み prefix を別ファイルへ再構築する。詳細は [バイナリ仕様](book.md) を参照。
 
@@ -143,21 +152,20 @@ DB2016 の明示手数は `position.original_ply` を 1 件とし、省略時は
 所有 IR の `yaneuraou.min_ply` は元手数（省略時は 0）と異なる場合だけ追加計上する。
 YBB の手数は各行の `ybb.ply` として数える。
 
-既存保存先や、開始後に別の処理が作成した保存先は上書きしない。
+不正な入力や構築設定、重複局面は `BookError::InvalidData` となる。
+既存の保存先は保護され、構築開始時と公開時のどちらで衝突しても `BookError::Io` の `ErrorKind::AlreadyExists` を返す。
 公開前の失敗では自分の出力を公開せず、一時ファイルの削除を試みる。
 削除時の I/O 障害や異常終了でも一時ファイルが残らないことまでは保証しない。
 完成したファイルの公開後に同期などが失敗した場合は `BookError::SaveUncertain` を返し、出力が存在し得る。
 呼び出し側は無条件再実行や自動削除を避け、再オープンと `validate_full()` などで内容を確認する。
 内容の検証成功と永続化成功の保証は区別する。
 
-棋譜から構築する場合は局面を再生し、`NativeBookEntry::from_position` で候補手を作って `NativeBookBuilder::push` に渡す。同じ局面の集計や候補手の重複解消は収集側で明示する。builder は重複局面を拒否する。子局面の評価を使う場合は、収集側で手番視点、詰み距離、bound を変換する。
+## 棋譜からの構築
 
-## 1.5.0 への移行
+棋譜を再生して局面ごとの `NativeCandidate` を集める。
+候補手が揃ったら、`NativeBookEntry::from_position` で局面と候補手をまとめ、`NativeBookPosition` に包んで `NativeBookBuilder::push` に渡す。
+同じ局面や同じ候補手を複数回収集した場合は、構築前に利用側で集計する。
+子局面の評価を使う場合は、保存前に手番視点、詰み距離、上下限を変換する。
+検索で得た候補の採択や抽選も利用側で行う。
 
-旧 `Book` trait、`BookKey`、`BookMove`、`BookEntry`、`MemoryBook`、`StaticBook`、`BookBuilder`、`NativeBookConvertOptions`、`NativeScorePolicy`、`to_memory_book`、`to_static_book` は削除した。
-ハッシュキー API の互換層は設けない。
-
-wire version 4 の reader は旧 v2 と固定長 v3 を受理しない。
-旧 v2 は局面情報を失っているため、ファイル単独から v4 へ変換できない。
-固定長 v3 も互換 reader を設けず、元の棋譜または外部定跡から再生成する。
-外部 reader と `BookDatabase` の DB2016 / SBK 書出しは引き続き利用できる。
+読めるファイルの版は [Native Book のファイル互換性](book.md#ファイル互換性) を参照。

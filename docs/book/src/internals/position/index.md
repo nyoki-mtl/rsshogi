@@ -1,61 +1,35 @@
 # Position と状態管理
 
-`Position`（`crates/rsshogi/src/board/position/mod.rs`）は、将棋の盤面状態、持ち駒、手番、手数、および局面履歴を統合管理する中心的な構造体である。
-探索エンジンが毎秒数百万ノードの速度で指し手の適用（`apply_move32`）と巻き戻し（`undo_move32`）を繰り返せるよう、内部データは用途別に特化した 5 つのレイヤーで多重管理されている。
+`Position` は盤面、持ち駒、手番、手数、履歴を管理する。
+マスから駒を引くときは盤面配列、駒種や陣営からマス集合を引くときは [`BitboardSet`](../bitboard/index.md) を使う。
+玉の位置は先後別の `Square` として保持し、玉がいない側には `Square::NONE` を使う。
+現在のキーや王手情報、巻き戻しに必要な捕獲駒は、履歴スタックの現在位置から参照する。
 
----
+通常の着手では、盤面と持ち駒の変更とともにビットボードや玉位置を更新し、更新後のキーと王手情報を新しい履歴に書く。
+巻き戻しでは駒配置を復元し、履歴の現在位置を 1 つ戻す。
 
-## `Position` の 5 層データモデル
+## 指し手を適用する API
 
-`Position` は単一の盤面配列だけを持つのではなく、クエリの種類ごとに計算量が O(1) となるよう以下の 5 つのデータ構造を同期させている。
+| メソッド | 呼び出し時の条件と結果 |
+| :--- | :--- |
+| `apply_move(mv)`、`apply_move32(mv)` | 検証済みの合法手を受け取る。リリースビルドでは合法性を全面的には再検査しない。更新条件の違反は panic になり得る。 |
+| `try_apply_move32(mv)` | 合法性を検査して適用する。違反や手数の上限を検出した場合は、局面の変更前に `MoveError` を返す。 |
+| `try_apply_move32_with_facts(mv)` | 合法性の検査と適用に加え、捕獲駒、王手の有無、適用後のキー、盤面差分を含む `MoveApplyFacts` を返す。 |
+| `apply_move32_with_gives_check(mv, gives_check)` | 検証済みの合法手と、呼び出し側で計算した正しい王手フラグを受け取る。 |
 
-```
-Position
- ├── 1. board: SquareTable<Piece, 81>        (マス sq から駒 Piece を引く O(1) 配列)
- ├── 2. bitboards: BitboardSet               (駒種・陣営・複合キャッシュからマス集合を引く O(1) 集合)
- ├── 3. hands: [Hand; 2]                     (先後の持ち駒枚数を 32 ビット整数 2 個で管理)
- ├── 4. king_squares: [Option<Square>; 2]    (先後の玉の位置をキャッシュ、玉不在の詰将棋にも対応)
- └── 5. state_stack: StateStack              (ハッシュ値、王手・ピン情報、巻き戻し情報を保持する履歴スタック)
-      (+ side_to_move: Color, ply: u16)
-```
-
-| レイヤー | フィールド名と型 | 解決するクエリと役割 |
-| :--- | :--- | :--- |
-| **1. 盤面配列** | `board: SquareTable<Piece, 81>` | 「指定したマス `sq` にどの駒があるか（`piece_on(sq)`）」を 1 回のメモリアクセスで取得する。 |
-| **2. ビットボード集合** | `bitboards: BitboardSet` | 「どのマスに指定の駒種や陣営の駒があるか」を 128 ビット集合として保持し、6 種類の複合キャッシュで利き計算を高速化する。 |
-| **3. 持ち駒配列** | `hands: [Hand; 2]` | 先手と後手の全持ち駒を各 32 ビット整数にパックし、加減算と SWAR 優劣比較を行う。 |
-| **4. 玉位置キャッシュ** | `king_squares: [Option<Square>; 2]` | 王手判定やピン検出の基点となる両玉の座標を常時キャッシュする。片玉の詰将棋局面も表現できるよう `Option<Square>` としている。 |
-| **5. 状態履歴スタック** | `state_stack: StateStack` | 現局面の Zobrist ハッシュ、戦術キャッシュ（王手駒、ピン情報、王手可能マス）、および `undo_move32` 用の捕獲駒情報を保持する。 |
-
-これら 5 つのレイヤーは、`put_piece`、`remove_piece`、`move_piece` の内部プリミティブを通じてアトミックに更新される。
-
----
-
-## 指し手適用の 2 系統：`apply_move32` と `try_apply_move32`
-
-`Position` 上で指し手を進める API には、呼び出し元の信頼境界に応じてパニック系と `Result` 返却系の 2 系統が用意されている。
-
-| メソッド名 | 戻り値 | 特徴と用途 |
-| :--- | :--- | :--- |
-| `apply_move(mv)` / `apply_move32(mv)` | `()` | 指し手が合法であることを前提とする探索ループ向け API。内部で `try_apply_move32` を呼び、不正な指し手に対しては `.expect(...)` でパニックする。 |
-| `try_apply_move(mv)` / `try_apply_move32(mv)` | `Result<(), MoveError>` | 外部入力や棋譜再生など、不正な指し手が混入し得る境界向け API。盤面を変更する前に移動元、移動先、持ち駒、上位駒ビットの整合性を検証し、違反時は `Err(MoveError)` を返す。 |
-| `try_apply_move32_with_facts(mv)` | `Result<MoveApplyFacts, MoveError>` | 局面更新と同時に、捕獲駒、王手や成りのフラグ、更新後のキー、巻き戻し用の差分などをまとめた `MoveApplyFacts` を返す。 |
-| `apply_move32_with_gives_check(mv, gives_check)` | `()` | 呼び出し側（指し手生成や `gives_check` 事前判定）でその手が王手になるか否かがすでに判明している場合に、局面更新時の王手再計算を省略する高速パス。 |
-
----
+16 ビットの `Move` は、外部入力を処理するときは `pos.move32_from_move(mv)` で展開してから `try_apply_move32` へ渡せる。
+`undo_move32` は通常の巻き戻し API である。
+`unsafe` な `undo_move32_unchecked` では、直前に `apply_move32` で適用した手を渡し、対応する履歴を巻き戻せることを呼び出し側が保証する。
+着手と巻き戻しで使う駒情報の詳細は [指し手表現](../types/moves.md) を参照する。
 
 ## 内部整合性の検証（`validation` feature）
 
-5 つのデータレイヤーと `StateStack` のキャッシュが完全に同期しているかを検査するため、`validation` Cargo feature が有効なときには以下の検証メソッドが公開される。
+- `validate() -> Result<(), ValidationError>` は、玉の枚数、二歩、持ち駒上限、盤上と持ち駒を合わせた駒種別の総数、行き所のない駒を検査し、最初のエラーを返す。片玉など、玉の欠落を許容する。
+- `is_valid() -> bool` は `validate().is_ok()` を返す。
+- `validate_all() -> ValidationReport` は現在の局面について複数の問題をまとめて返し、玉の欠落も `NoKing` として報告する。
 
-- **`Position::validate(&self) -> Result<(), ValidationError>`**：現在の局面について、`board` 配列と `bitboards` の一致、玉の枚数と `king_squares` の一致、持ち駒枚数の上限とボロービット異常の有無、行き所のない駒や二歩の有無、手番でない側の玉に王手がかかっていないこと、および Zobrist ハッシュや戦術キャッシュの再計算結果との一致を検証する。
-- **`Position::validate_all(&self) -> Result<(), ValidationError>`**：現局面だけでなく、`StateStack` に積まれている過去の全履歴を巻き戻しながら各局面の整合性と反復情報（千日手カウンタ）の正確性を網羅検査する。
-- **`Position::is_valid(&self) -> bool`**：`validate().is_ok()` の真偽値を返す。
+## 状態管理の詳細
 
----
-
-## 本セクションの構成
-
-- **[StateStack と StateInfo の設計](state-management.md)**：64 要素チャンクによる `StateStack` のヒープ再確保回避、`StateHot` と `StateColdPayload` の分離、`TacticalCache` と `CheckSquares` の 9 スロット圧縮、および Null Move の 2 経路を解説する。
-- **[Zobrist ハッシュと差分更新](zobrist.md)**：`StateHot` を唯一の真実の源（Single Source of Truth）とする O(1) 巻き戻し、128 ビットハッシュとの乱数列互換性を保つ 4 回抽選 PRNG、および 72 スロット持ち駒テーブルを解説する。
-- **[探索エンジン連携プリミティブ](search-integration.md)**：`MoveApplyFacts`、`StateCacheView`、consumer 側のキー予測と prefetch の責務、千日手や連続王手の判定、および `clone_for_search()` による独立した探索用コピーを解説する。
+- [StateStack と StateInfo の設計](state-management.md)
+- [Zobrist ハッシュと差分更新](zobrist.md)
+- [探索エンジンとの統合](search-integration.md)

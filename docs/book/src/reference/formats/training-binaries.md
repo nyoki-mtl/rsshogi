@@ -1,7 +1,6 @@
 # 学習用バイナリ仕様（HCP / HCPE / PackedSfen / PSV / PACK）
 
-`rsshogi` は、将棋 AI の教師あり学習、強化学習、および NNUE 学習パイプラインで使用される固定長および可変長のバイナリフォーマット群をサポートしている。
-本ページでは、6 種類の主要な学習用バイナリ形式の比較と、`HCP`、`HCPE`、`PackedSfen`、`PackedSfenValue`（PSV）、および `PACK` のワイヤー仕様を解説する。
+局面だけを保存する HCP と PackedSfen、評価値や勝敗付きの局面を保存する HCPE と PSV、対局を保存する PACK のバイト配置を説明する。
 
 ## 1. 学習用バイナリフォーマットの比較
 
@@ -10,7 +9,7 @@
 | `HuffmanCodedPos` (HCP) | 32 バイト固定 | 1 局面 | なし | Apery / cshogi / dlshogi 互換のハフマン符号化局面。 |
 | `HuffmanCodedPosAndEval` (HCPE) | 38 バイト固定 | 1 局面 | `AperyMove` (`u16`) | Apery / cshogi / dlshogi 互換の教師データ（局面 + 評価値 + 最善手 + 勝敗）。 |
 | `PackedSfen` | 32 バイト固定 | 1 局面 | なし | YaneuraOu 互換のビットパック局面。 |
-| `PackedSfenValue` (PSV) | 40 バイト固定 | 1 局面 | `Move` (`u16`) | YaneuraOu 互換の NNUE 教師データ（局面 + 評価値 + 指し手 + 手数 + 勝敗）。 |
+| `PackedSfenValue` (PSV) | 40 バイト固定 | 1 局面 | `Move` (`u16`) | やねうら王系の NNUE 教師データ。Python API の勝敗コードは後述。 |
 | `PACK` | 可変長 | 1 対局 | `AperyMove` (`u16`) | ScriptCollection 互換の対局圧縮形式（開始局面 + 手順と評価値 + 終局結果）。 |
 | [`SBINPACK` (`SBN2`)](../sbinpack.md) | 可変長（チャンク / チェーン） | 連続局面列 | 合法手インデックス (ULEB128) | Stockfish binpack の将棋版。合法手順序と評価値差分による高圧縮ストリーム。 |
 | [`SAZPACK` (`SAZ2` v4)](../sazpack.md) | 可変長（チャンク） | 1 対局 + 局面列 | `Move` (`u16`) | AlphaZero 型 MCTS 自己対局の WDL、探索統計、疎な方策（policy）分布の保存。 |
@@ -38,8 +37,8 @@ Apery、cshogi、および dlshogi 系の学習パイプラインで使われる
 
 ### Python `Board.to_hcpe()` の引数仕様
 
-`Board.to_hcpe(best_move, score, game_result, out=None)` は、利便性のため `best_move` と `game_result` に複数の型を受け付ける。
-いずれの型で渡した場合も、出力される `bestMove16` フィールドには自動的に **Apery 形式の 16-bit 値** が書き込まれる。
+`Board.to_hcpe(best_move=None, score=0, game_result=None, out=None)` では `game_result` の指定が必要となる。
+`best_move` を省略した場合、指し手フィールドには `0` が入る。
 
 - **`best_move` に指定可能な型**：
   - `AperyMove` または `AperyMove32`
@@ -66,11 +65,18 @@ YaneuraOu 系のエンジンや NNUE 学習器で使われる固定長フォー�
 | `0x20` | 2B | `i16` | `score` | 手番側から見た評価値（単位：cp）。 |
 | `0x22` | 2B | `u16` | `move` | **YaneuraOu 互換の 16-bit 指し手**（`rsshogi::Move::raw()`）。HCPE とは異なり `Move` の raw 値がそのまま格納される。 |
 | `0x24` | 2B | `u16` | `gamePly` | 局面の手数（ply）。 |
-| `0x26` | 1B | `i8` | `game_result` | **手番側から見た勝敗結果**（`1`：手番側の勝ち、`0`：引き分け、`-1`：手番側の負け）。 |
+| `0x26` | 1B | `i8` | `game_result` | 勝敗コード。やねうら王では手番側の勝ちが `1`、引き分けが `0`、負けが `-1`。 |
 | `0x27` | 1B | `u8` | `padding` | パディング（`0`）。 |
 
-> [!WARNING]
-> HCPE の `gameResult` が絶対視点（`1` = 先手勝ち、`2` = 後手勝ち、`0` = 引き分け）であるのに対し、PSV の `game_result` は **その局面の手番側から見た相対結果（`1` = 勝ち、`0` = 引き分け、`-1` = 負け）** である。また、指し手フィールドも HCPE は `AperyMove`、PSV は `rsshogi::Move`（YaneuraOu `Move16`）を使用する。
+### Python API が出力する勝敗コード
+
+`Board.to_psv()` と `Record.to_psv()` は、オフセット `0x26` に rsshogi の `GameResult` の列挙値をそのまま書き込む。
+例えば `GameResult.BLACK_WIN` は `0`、`WHITE_WIN` は `1`、`DRAW_BY_REPETITION` は `2` となる。
+`Board.to_psv(game_result=1)` は後手勝ちを指定する。
+
+やねうら王へ渡すときは、各局面の手番と対局結果から勝敗バイトを `1`、`0`、`-1`（生バイトでは `0xff`）のいずれかに変換する。
+未確定や中断をどのように扱うかはデータ生成側で決める。
+やねうら王のコード値は [評価関数の学習](https://github.com/yaneurao/YaneuraOu/wiki/評価関数の学習#psv形式の詳細) を参照。
 
 ## 4. `PACK` フォーマット仕様
 
@@ -113,7 +119,7 @@ YaneuraOu 系のエンジンや NNUE 学習器で使われる固定長フォー�
 `Record` から `PACK` へ変換する際（`Record.to_pack()` / `game_from_record`）には、以下の条件がすべて満たされている必要がある。
 
 1. 本手順のすべての指し手に `EngineInfo.eval` が設定されていること（未設定の手がある場合は `PackError::MissingEval`）。なお、評価値は `Eval::CP_MIN..=Eval::CP_MAX`（`-32000..=32000`）にクランプして書き出される。
-2. 本手順に終局特殊手（`main_terminal`）が存在し、勝敗または引分結果が確定していること（欠落時は `PackError::MissingTerminal`）。
+2. 本手順に終局特殊手（`main_terminal`）があり、勝敗、引き分け、中断のいずれかを表すこと。終局特殊手の欠落、`Invalid`、`Error` は `PackError::MissingTerminal` となる。
 3. 勝敗結果（`PackGameResult`）と終局理由（`PackEndReason`）の組み合わせが整合していること（例えば千日手なのに先手勝ちとなっているデータは `PackError::InconsistentOutcome` として拒否される）。
 
 ## 5. コード例
@@ -124,7 +130,7 @@ YaneuraOu 系のエンジンや NNUE 学習器で使われる固定長フォー�
 import numpy as np
 from rsshogi.core import Board
 from rsshogi.record import EngineInfo, GameResult, MoveEntry, Record, SpecialMoveEntry
-from rsshogi.numpy import HuffmanCodedPos, HuffmanCodedPosAndEval, PackedSfenValue
+from rsshogi.numpy import HuffmanCodedPosAndEval, PackedSfenValue
 from rsshogi.record import decode_pack, write_pack
 
 board = Board()
@@ -134,7 +140,11 @@ hcpe_arr = np.zeros(1, dtype=HuffmanCodedPosAndEval)
 board.to_hcpe(best_move="7g7f", score=120, game_result=GameResult.BLACK_WIN, out=hcpe_arr)
 
 psv_arr = np.zeros(1, dtype=PackedSfenValue)
-board.to_psv(score=120, mv="7g7f", game_ply=1, game_result=1, out=psv_arr)
+board.to_psv(score=120, mv="7g7f", game_result=GameResult.BLACK_WIN, out=psv_arr)
+assert psv_arr[0]["game_result"] == int(GameResult.BLACK_WIN)
+
+# この例は先手番の局面で先手勝ち。やねうら王に渡す場合は勝敗欄を 1 にする
+psv_arr[0]["game_result"] = 1
 
 # 2. Record と PACK バイナリの相互変換
 record = Record.from_main_line(
@@ -156,22 +166,22 @@ records = decode_pack(multi_bytes)
 ### Rust
 
 ```rust
-use rsshogi::board::{self, HuffmanCodedPosAndEval, PackedSfenValue};
-use rsshogi::records::formats::pack::{game_from_record, record_from_game, encode_game, decode_game};
-use rsshogi::types::{GameResult, Move};
+use rsshogi::board::hirate_position;
+use rsshogi::records::formats::hcpe::{HcpeGameResult, HuffmanCodedPosAndEval, encode_entry};
+use rsshogi::records::formats::pack::{decode_game, encode_game, game_from_record, record_from_game};
+use rsshogi::types::Move;
 
-board::init();
-let pos = board::hirate_position();
+let pos = hirate_position();
 let mv = Move::from_usi("7g7f").unwrap();
 
-// HCPE (38 bytes) と PSV (40 bytes) の生成
-let hcpe = HuffmanCodedPosAndEval::from_position(&pos, mv.to_apery(), 120, GameResult::BlackWin).unwrap();
-let psv = PackedSfenValue::from_position(&pos, 120, mv, 1);
+// HCPE (38 バイト) の生成
+let hcpe = HuffmanCodedPosAndEval::from_position(&pos, 120, mv, HcpeGameResult::BlackWin);
+let hcpe_bytes = encode_entry(&hcpe);
 
 // PACK のエンコードとデコード
 let pack_game = game_from_record(&record)?;
 let bytes = encode_game(&pack_game);
-let (decoded_game, consumed_len) = decode_game(&bytes)?;
+let (decoded_game, _) = decode_game(&bytes)?;
 let restored_record = record_from_game(&decoded_game)?;
 ```
 

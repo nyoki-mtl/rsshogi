@@ -24,7 +24,7 @@ rsshogi.types.Color(value: int | None = None) -> Color
 
 手番（先手または後手）を表す型である。
 `value` を省略または `None` を渡すと `Color.BLACK`（`0`）になる。
-`0` と `1` 以外の整数を渡すと `ValueError` を送出する。
+符号付き 8 ビット整数に収まる値のうち、`0` と `1` 以外は `ValueError` を送出する。符号付き 8 ビット整数に収まらない値は `OverflowError` となる。
 
 ### 定数
 
@@ -69,7 +69,7 @@ rsshogi.types.PieceType(value: int | None = None) -> PieceType
 
 手番を持たない駒の種類を表す型である。
 `value` を省略または `None` を渡すと `PieceType.NO_PIECE_TYPE`（`0`）になる。
-`0..=14` 以外の整数を渡すと `ValueError` を送出する。
+コンストラクタの範囲は `0..=15` である。符号付き 8 ビット整数に収まる範囲でこれを外れる値は `ValueError`、符号付き 8 ビット整数に収まらない値は `OverflowError` を送出する。
 
 ### 定数
 
@@ -90,7 +90,7 @@ rsshogi.types.PieceType(value: int | None = None) -> PieceType
 | `PieceType.PRO_SILVER` | `12` | `"+S"` | 成銀を表す。 |
 | `PieceType.HORSE` | `13` | `"+B"` | 馬を表す。 |
 | `PieceType.DRAGON` | `14` | `"+R"` | 龍を表す。 |
-| `PieceType.GOLD_LIKE` | `15` | `"G"` | 金相当の駒を表す内部検索用定数である。 |
+| `PieceType.GOLD_LIKE` | `15` | `""` | 金相当の駒を表す内部検索用定数である。 |
 
 ### メソッドとプロパティ
 
@@ -130,7 +130,7 @@ rsshogi.types.Piece(value: int | None = None) -> Piece
 
 手番（所有者）と駒種を組み合わせた色付き駒を表す型である。
 `value` を省略または `None` を渡すと駒なし（`value == 0`、`piece_type == PieceType.NO_PIECE_TYPE`）を生成する。
-無効な内部整数値（`15`、`16`、負数、`31` 超など）を渡すと `ValueError` を送出する。
+符号付き 8 ビット整数に収まる無効な駒コードは `ValueError`、その整数型に収まらない値は `OverflowError` を送出する。
 
 ### 内部整数値と USI 表記
 
@@ -139,6 +139,8 @@ rsshogi.types.Piece(value: int | None = None) -> Piece
 | 駒なし | `0`（`str(piece) == ""`） | - |
 | 先手（`Color.BLACK`） | `1..=8`（`"P"`, `"L"`, `"N"`, `"S"`, `"B"`, `"R"`, `"G"`, `"K"`） | `9..=14`（`"+P"`, `"+L"`, `"+N"`, `"+S"`, `"+B"`, `"+R"`） |
 | 後手（`Color.WHITE`） | `17..=24`（`"p"`, `"l"`, `"n"`, `"s"`, `"b"`, `"r"`, `"g"`, `"k"`） | `25..=30`（`"+p"`, `"+l"`, `"+n"`, `"+s"`, `"+b"`, `"+r"`） |
+
+内部の検索用コード `15` と `31` もコンストラクタで受け付ける。盤上の駒を表す値には、表にある駒コードを使う。
 
 ### メソッドとプロパティ
 
@@ -199,7 +201,7 @@ rsshogi.types.Square(value: int | None = None) -> Square
 | `Square.NONE` | `Square` | 存在しないマス（`value == 81`）を表す。 |
 | `from_usi` | `Square.from_usi(usi: str) -> Square` | `"7g"` などの座標、または `"none"` を解析する。不正な文字列は `ValueError` を送出する。 |
 | `from_index` | `Square.from_index(idx: int) -> Square` | `0..=80` のインデックスから盤上マスを生成する。範囲外は `ValueError`（負数は `OverflowError`）を送出する。 |
-| `from_file_rank` | `Square.from_file_rank(file: int, rank: int) -> Square` | 0 始まりの筋（`0..=8`）と段（`0..=8`）から生成する。範囲外は `ValueError` を送出する。 |
+| `from_file_rank` | `Square.from_file_rank(file: int, rank: int) -> Square` | 0 始まりの筋（`0..=8`）と段（`0..=8`）から生成する。範囲外は `ValueError`、符号付き 8 ビット整数に収まらない値は `OverflowError` を送出する。 |
 | `to_usi` | `sq.to_usi() -> str` | USI 文字列（`"7g"` など、`Square.NONE` は `"none"`）を返す。 |
 | `is_valid` | `sq.is_valid() -> bool` | 盤上のマスであれば `True` を返す。 |
 | `is_none` | `sq.is_none() -> bool` | `Square.NONE` であれば `True` を返す。 |
@@ -298,7 +300,7 @@ rsshogi.types.Hand() -> Hand
 持ち駒として扱える `PieceType` は生駒 7 種（`PAWN`、`LANCE`、`KNIGHT`、`SILVER`、`GOLD`、`BISHOP`、`ROOK`）のみである。
 `count()`、`add()`、`sub()` に `PieceType.KING`、成り駒（`PRO_PAWN`..`DRAGON`）、`NO_PIECE_TYPE`、`GOLD_LIKE` を渡すと `ValueError` を送出する。
 `add()` で駒種ごとの上限を超える場合や、`sub()` で所持枚数を超えて減らす場合も、枚数を変更せずに `ValueError` を送出する。
-`amount` を省略するか `None` を渡すと 1 枚を増減する。
+`amount` を省略するか `None` を渡すと 1 枚を増減する。`amount` は符号なし 32 ビット整数であり、負数など範囲外の値は `OverflowError` となる。
 
 ### 定数、メソッド、プロパティ
 

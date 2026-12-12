@@ -23,7 +23,7 @@ rsshogi = "1.7.6"
 rsshogi = { version = "1.7.6", features = ["records", "book"] }
 ```
 
-各 Feature の詳細は [rsshogi マニュアルの全体アーキテクチャ](https://nyoki-mtl.github.io/rsshogi/architecture.html) および [docs.rs の Feature flags](https://docs.rs/crate/rsshogi/latest/features) を参照してください。
+各 Feature の詳細は [Rust の機能とクレート構成](https://nyoki-mtl.github.io/rsshogi/architecture.html) および [docs.rs の Feature flags](https://docs.rs/crate/rsshogi/latest/features) を参照してください。
 
 ### Python
 
@@ -73,7 +73,7 @@ print(board.to_sfen())
 
 後方互換な機能追加や修正では patch、破壊的変更では minor を更新します。
 SemVer とは異なり、同じ major 内でも minor 間の互換性は保証しません。
-更新時は [CHANGELOG](CHANGELOG.md) と対象版の移行ガイドを確認してください。
+更新時は [CHANGELOG](CHANGELOG.md) と [対象版の移行ガイド](docs/migrations/) を確認してください。
 
 ## ドキュメントと変更履歴
 

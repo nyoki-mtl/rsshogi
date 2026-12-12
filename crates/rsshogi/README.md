@@ -69,7 +69,7 @@ SBK open は全ファイル配列を保持せず、局面索引と最大 state �
 Native Book 変換は `NativeBookImportOptions::new().with_*()` で設定を構築し、`write_native_book(path, &options)` に渡す。
 深さ種別の既定値は全形式で未指定（0）とし、表現不能局面の除外は専用設定で許可する。
 `NativeBookBuilder` の保存先既存エラーは `BookError::Io` の `ErrorKind::AlreadyExists`、重複局面や不正な構築設定は `BookError::InvalidData` へ変更する。
-破壊的変更と設定例は [1.7.0 の移行ガイド](https://nyoki-mtl.github.io/rsshogi/getting-started/migration-1.7.html) を参照。
+破壊的変更と設定例は [1.7.0 の移行ガイド](https://github.com/nyoki-mtl/rsshogi/blob/main/docs/migrations/migration-1.7.md) を参照。
 
 ## ライセンス
 

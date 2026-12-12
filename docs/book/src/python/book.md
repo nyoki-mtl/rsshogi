@@ -1,17 +1,15 @@
 # 定跡管理
 
-本章は圧縮配置の Native Book v4 と Python API を説明する。
-
-1.7.3 でも Python の公開 API は維持する。
-`BookDatabasePatch`、DB2016 / SBK / YBB の差分保存、YBB の全件診断と同一キー全行の取得、`NativeBook::validate_full_and_visit()` は Rust 向け API である。
-既存の `SbkBook.open()` および Native Book の検証・構築・検索には Rust core の内部改善が適用される。
-変更範囲は [1.7.3 の変更内容](../getting-started/release-1.7.3.md)、[1.7.2 の変更内容](../getting-started/release-1.7.2.md) と [1.7.1 の変更内容](../getting-started/release-1.7.1.md) を参照。
-
-Native Book v4 と外部定跡の reader を利用できる。形式の詳細は [バイナリ仕様](../reference/formats/book.md) と [定跡アーキテクチャ](../reference/formats/book-architecture.md) を参照。
+Python で定跡を作成、編集するには Native Book v4 を使う。
+やねうら王の DB2016 と ShogiHome 系の SBK は、形式ごとの読み取り専用 API で検索できる。
+形式ごとの機能と Rust API は[定跡アーキテクチャ](../reference/formats/book-architecture.md)を参照。
 
 ## Native Book v4
 
-`NativeBook` はファイルの必要な部分を読む reader、`NativeBookEditor` は排他ロックを持つ編集用 writer、`NativeBookBuilder` は新規ファイルを構築する builder である。検証と保存は Rust core が行う。
+`NativeBook` はファイルの必要な部分を読み取る。
+`NativeBookEditor` は排他ロックを取り、局面、候補手、コメントを編集する。
+多数の局面から新規ファイルを作る場合は `NativeBookBuilder` を使う。
+ファイル形式は [Native Book の仕様](../reference/formats/book.md)を参照。
 
 ```python
 from rsshogi.core import Board, Move
@@ -43,7 +41,7 @@ record = book.record(board)
 返すキーと指し手は問い合わせた局面の向きに揃い、手番視点の評価値、深さと表示順位は保持する。
 照会に伴う例外は `get(board)` と同じである。
 
-新規構築では `NativeBookBuilder(path, metadata=None, block_positions=64)` の `block_positions` をキーワードで指定できる。
+新規構築では `NativeBookBuilder(path, metadata=None, *, block_positions=64)` の `block_positions` をキーワードで指定できる。
 範囲は 1..=16384、既定と推奨値は 64 である。
 保存値は `book.block_positions` で取得し、`editor.compact()` と `salvage_prefix()` でも元の値を維持する。
 
@@ -52,10 +50,13 @@ record = book.record(board)
 不正なブロック局面数や重複局面は `ValueError` となる。
 
 ```python
-from rsshogi.book import NativeBookBuilder, NativeBookEntry, NativeBookPosition
+from rsshogi.book import NativeBook, NativeBookBuilder, NativeBookEntry, NativeBookPosition, NativeCandidate
+from rsshogi.core import Board, Move
 
+board = Board()
+candidate = NativeCandidate(Move.from_usi("7g7f"))
 builder = NativeBookBuilder("custom-blocks.book", block_positions=256)
-builder.push(NativeBookPosition(NativeBookEntry(board, [NativeCandidate(Move.from_usi("7g7f"))])))
+builder.push(NativeBookPosition(NativeBookEntry(board, [candidate])))
 builder.finish()
 assert NativeBook.open("custom-blocks.book").block_positions == 256
 ```
@@ -69,15 +70,18 @@ assert NativeBook.open("custom-blocks.book").block_positions == 256
 
 `NativeBookEntry(board, candidates)` は候補手を検証し、raw 指し手順に整列する。表示順は `display_order` が別に保持する。`NativeBookPosition(entry, comment, move_comments)` は所有 snapshot で、`move_comments` は raw 指し手整数 (`int(move)`) から本文への辞書である。候補手ゼロの局面にもコメントを残せる。
 
-`upsert_candidate(..., comment=None)` は既存の候補手コメントを保持し、空文字は削除する。`reorder_candidate` は表示順位を変更する。`save()` は変更がなければ `False` を返し、追記しない。`close()` はロックを解放し、未保存の変更を破棄する。reader は open 時点の snapshot を保持するため、保存後の変更を読むには開き直す。
+既存ファイルを編集するには `NativeBookEditor.open(path)` で開く。
+`upsert_candidate(..., comment=None)` は既存の候補手コメントを保持し、空文字を渡すと削除する。
+表示順位の変更には `reorder_candidate()`、削除には `remove_candidate()` と `remove_position()` を使う。
+`save()` は変更がなければ `False` を返す。`close()` はロックを解放し、未保存の変更を破棄する。
+`NativeBook` は開いた時点の内容を読む。保存後の変更を読むには開き直す。
 
-`open` は完全検証を意味しない。由来不明のファイルは `validate_full()` で検証する。`get()` は検索データ、`record()` はコメント込みの局面を返す。`position_comment(board)` と `move_comment(board, mv)` は指定した本文だけを取得し、同じ局面のほかのコメント本文を読まない。`entries()` と `records()` は所有リストを返すため、大規模ファイルの全件展開では必要な RAM に注意する。Rust 側には streaming iterator がある。`tail()` は未完了 tail の `(offset, end)` または `None`、`io_stats()` は累積の要求 `(read_calls, read_bytes)` を返す。物理ディスクの I/O 量ではない。
+`open` は完全検証を意味しない。由来不明のファイルは `validate_full()` で検証する。`get(board)` は検索データ、`record(board)` はコメント込みの局面を返す。どちらも未登録なら `None` を返す。
+`len(book)` で登録局面数、`entry.position()` で登録局面の `Board` を取得できる。`position_comment(board)` と `move_comment(board, mv)` は指定した本文だけを取得し、同じ局面のほかのコメント本文を読まない。`entries()` と `records()` は所有リストを返すため、大規模ファイルの全件展開では必要な RAM に注意する。Rust 側には streaming iterator がある。`tail()` は未完了 tail の `(offset, end)` または `None`、`io_stats()` は累積の要求 `(read_calls, read_bytes)` を返す。物理ディスクの I/O 量ではない。
 
 I/O 失敗は `OSError`、writer 競合は `BlockingIOError`、不正データは `ValueError`。`NativeBookLogError` は `offset`、`valid_end`、`sequence`、`reason` を持つ `ValueError` である。`NativeBookSaveUncertainError` は保存結果不明を表す `RuntimeError` で、editor の再 open が必要になる。
 
-`recover_tail(path)` は正常な開始ヘッダーを持つ未完了 tail を別ファイルへ保全してから復旧し、保全先を返す。未検証 tail や破損には使わない。`salvage_prefix(path, output)` は原本を変更せず、完全検証した本体とログの prefix を新規ファイルへ救出する。報告には原本長、検証済み末尾、sequence、異常 offset、出力先が含まれる。救出は本体全件の検証と再構築を伴い、時間と別ファイル分の空き容量が必要である。
-
-旧 `MemoryBook`、`StaticBook`、`BookBuilder` とハッシュキー API は 1.5.0 の開発版で削除した。旧 v2 単独から局面を復元できないため、元の棋譜や外部形式から再生成する。
+`recover_tail(path)` は正常な開始ヘッダーを持つ未完了 tail を別ファイルへ保全してから復旧し、保全先を返す。未検証 tail や破損には使わない。`salvage_prefix(path, output)` は原本を変更せず、完全検証した本体とログの prefix を新規ファイルへ救出する。報告には原本長、検証済み末尾、sequence、異常を検出したオフセット、出力先が含まれる。救出は本体全件の検証と再構築を伴い、時間と別ファイル分の空き容量が必要である。
 
 ## やねうら王形式定跡（`YaneuraOuBook`）
 
@@ -110,6 +114,8 @@ I/O 失敗は `OSError`、writer 競合は `BlockingIOError`、不正データ�
 | `YaneuraOuBookDiagnostics` | `complete` | `bool \| None`。整列済みの場合に全件検査の完了状態を返す。 |
 | `YaneuraOuBookDiagnostics` | `line_number` | `int \| None`。未整列を検出した行番号。 |
 | `YaneuraOuBookDiagnostics` | `previous_sfen` / `current_sfen` | `str \| None`。未整列を検出した前後の SFEN。 |
+
+次の例は、手元の DB2016 ファイル `user_book1.db` を開き、平手初期局面の候補を表示する。
 
 ```python
 from rsshogi.book import YaneuraOuBook
@@ -158,9 +164,11 @@ SBK の局面状態と候補手を読み取り専用で扱う。
 | `SbkDiagnostics` | `duplicate_positions` / `unresolved_next_states` | `int`。重複局面数と未解決遷移先数。 |
 | `SbkOpenProgress` | `indexed_states` / `total_states` | `int`。索引作成済み状態数と全状態数。 |
 
-callback は `SbkOpenProgress` を受け取る。
-`None` または真値を返すと継続し、`False` を返すとキャンセルする。
-キャンセルと読み込みエラーは `ValueError`、callback 内の例外は元の例外として送出される。
+コールバックは `SbkOpenProgress` を受け取る。
+`None` または真と評価される値を返すと継続する。`False` など偽と評価される値で中断する。
+キャンセルと読み込みエラーは `ValueError`、コールバック内の例外は元の例外として送出される。
+
+次の例は、手元の SBK ファイル `opening.sbk` を開き、初期局面に候補があれば最初の候補の遷移先を取得する。
 
 ```python
 from rsshogi.book import SbkBook, SbkOpenProgress

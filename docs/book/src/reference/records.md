@@ -1,7 +1,7 @@
 # Record と棋譜データモデル
 
-`Record` は 1 局の棋譜全体を表現するデータ構造である。
-初期局面、初期局面コメント、対局メタデータ、本手順および変化手順を保持する有向木、ならびに対局結果から構成される。
+`Record` は 1 局分の棋譜を表す。
+初期局面を根とする手順の木に、本手順、変化手順、各手の注釈、終局を格納する。対局者名などの情報はメタデータに持つ。
 
 ## 全体構造と主要型
 
@@ -9,7 +9,7 @@
 
 | 型 | 役割 |
 | :--- | :--- |
-| `Record` | 初期局面（`RecordInitialPosition`）、`RecordMetadata`、手順ツリー、および `GameResult` を統合管理する棋譜コンテナ。 |
+| `Record` | 初期局面（`RecordInitialPosition`）、`RecordMetadata`、手順の木を持つ棋譜。 |
 | `RecordMetadata` | 対局者名、棋戦名、日時、持ち時間（`TimeControl`）、最大手数、持将棋ルール、カスタム属性を保持するヘッダ情報。 |
 | `RecordNodeId` | 手順ツリー内のノードを一意に識別するインデックス型（`0` は常に初期局面を表す root ノード）。 |
 | `RecordNode` | 親ノード ID、子ノード ID リスト（`children`）、`RecordEntry`（root では `None`）、および `RecordAnnotation` を保持するツリーノード。 |
@@ -19,7 +19,7 @@
 | `RecordAnnotation` | 1 手の消費時間（`elapsed_ms`）、コメント文字列（`comment`）、および `EngineInfo` を保持する注釈データ。 |
 | `EngineInfo` | 探索評価値（`Eval`）、探索深さ（`depth` / `seldepth`）、探索ノード数（`nodes`）、および拡張属性辞書（`extras`）を保持するエンジン解析情報。 |
 | `SpecialMove` | 投了、中断、千日手、入玉宣言勝ち、反則、最大手数などの終局事由を表す列挙型（全 16 種）。 |
-| `GameResult` | 先手勝ち、後手勝ち、千日手引分、持将棋引分、最大手数引分、中断、エラー、未確定を表す対局結果（全 18 種）。 |
+| `GameResult` | 勝者、理由付きの勝敗や引き分け、中断、エラー、未確定を表す対局結果。 |
 | `RecordEditor` | 現在位置（カーソル）と `Position` を同期しながら、合法手検証付きの指し手追加、分岐作成、ツリー移動、棋譜マージを行う編集ヘルパ。 |
 
 ## 手順ツリーと `RecordNodeId`
@@ -61,15 +61,16 @@ KIF、KI2、CSA、JKF の各エクスポータは、`main_terminal` が `None` �
 
 ## 評価値（`EngineInfo.eval`）の視点規則
 
-`RecordAnnotation` 内の `EngineInfo.eval` は、原則として **その手を指す直前の手番側（side-to-move before the move）から見た評価値（単位：cp、`Eval(i16)`）** として保持される。
-先手番の指し手では先手有利が正の値となり、後手番の指し手では後手有利が正の値となる。
+`EngineInfo.eval` の通常の評価値（`Eval::Cp`）は、原則として **その手を指す直前の手番側**の視点で保持する。
+正は手番側に有利な評価を表す。
+`Eval` は通常の cp 値に加えて、`Eval::Special` で特別な符号値を保持できる。
 
 外部フォーマットとの入出力時における評価値の扱いは以下の通りである。
 
 | フォーマット | 入力（パース）時の挙動 | 出力（エクスポート）時の挙動 |
 | :--- | :--- | :--- |
 | KIF | 本手順および変化手順の `**評価値=` 行を先手視点として読み取り、後手番の手では符号を反転して手番視点の `EngineInfo.eval` に格納する。 | 本手順および変化手順の `EngineInfo.eval` を先手視点に変換（後手番の手では符号を反転）して `**評価値=` 行として出力する。 |
-| KI2 | `**評価値=` 行も通常の指し手コメント（`評価値=...`）として `comment` に格納する。 | `EngineInfo.eval` の生の整数値を符号反転なしで `**評価値=<raw i32>` として出力する。 |
+| KI2 | `**評価値=` 行も通常の指し手コメント（`評価値=...`）として `comment` に格納する。 | `EngineInfo.eval` の整数値を符号反転せず `**評価値=<整数>` として出力する。 |
 | CSA | `'** <eval> <pv> #<nodes>` 行（および `'**評価値=<eval>`）を解析し、wire 互換性維持のため符号反転を行わずそのまま `EngineInfo.eval`、`nodes`、`extras["csa_pv"]` に格納する。 | `EngineInfo` の `eval`、`extras["csa_pv"]`、`nodes`、および退避された `extras["csa_analysis_raw"]` を符号反転なしで `'** ...` 行として出力する。 |
 | JKF | JKF 標準仕様に評価値フィールドがないため対象外。 | 評価値は出力しない。 |
 | SBINPACK | ステム局面の `score` は `Record` にコピーしない。各手の評価値差分を復元して `EngineInfo.eval`（手番視点）に格納する。 | 各手の `EngineInfo.eval`（手番視点）をパリティ正規化差分として符号化する。 |
@@ -85,7 +86,7 @@ KIF、KI2、CSA、JKF の各エクスポータは、`main_terminal` が `None` �
 
 ## Rust コアの編集および走査 API
 
-Rust クレート（`rsshogi::records` feature 有効時）では、棋譜ツリーの編集と局面復元のための専用 API を提供する。
+Rust では `records` feature を有効にすると、`rsshogi::records` で手順の編集と局面の復元ができる。
 
 - **`RecordEditor`**：`RecordEditor::new(initial_position)` または `RecordEditor::from_record(record)` で生成し、`go_to`、`go_back`、`go_forward`、`branch_to`、`append_move`、`append_move_with_annotation`、`append_special`、`merge_record` などを用いて現在位置の合法性を検証しながら棋譜ツリーを編集できる。
 - **`traversal::traverse_with_position(&record, visitor)`**：深さ優先探索（DFS）で全ノードを走査し、指し手ノードでは指し手適用後の `Position`、終局特殊手ノードでは終局直前の `Position` をコールバックへ渡す。

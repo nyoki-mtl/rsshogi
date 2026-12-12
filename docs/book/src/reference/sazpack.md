@@ -1,7 +1,8 @@
 # sazpack フォーマット仕様（SAZ2 v4）
 
-`sazpack`（マジック `SAZ2`、現行バージョン `4`）は、AlphaZero 系のモンテカルロ木探索（MCTS）自己対局から得られる教師データを対局単位のチャンクとして保存するバイナリフォーマットである。
-各対局の開始局面と終局情報に加え、各手番における探索後の root WDL、ネットワークの raw 出力（raw WDL、raw prior、raw mate、raw moves-left）、証明詰み手数、および合法手ごとの訪問回数と勝敗上下限（疎な policy 分布）を格納する。
+`sazpack`（マジック `SAZ2`、版番号 `4`）は、AlphaZero 系のモンテカルロ木探索（MCTS）の自己対局を保存するバイナリ形式である。
+1 チャンクに複数局を格納できる。
+各対局には開始局面と終局情報を、各着手局面には勝ち、引き分け、負けの分布（WDL）、ネットワークの出力、候補手ごとの探索統計を記録する。
 
 reader は version `4` のチャンクだけを受理する。
 異なる版のデータを利用する際は、ヘッダとペイロードの仕様を確認して変換するか、生成元から再生成する。
@@ -72,15 +73,12 @@ Chunk = ChunkHeader (10 bytes) + SazSelfplayGame*
 | 5 | 1B | `u8` | `lower` | 探索で証明された勝敗下限 `SazOutcomeBound`（`0`：`Loss`、`1`：`Draw`、`2`：`Win`）。`3` 以上は `InvalidOutcomeBound`。 |
 | 6 | 1B | `u8` | `upper` | 探索で証明された勝敗上限 `SazOutcomeBound`（`0`：`Loss`、`1`：`Draw`、`2`：`Win`）。`3` 以上は `InvalidOutcomeBound`。 |
 
-> [!NOTE]
-> メモリ上や下流の学習テンソル構築において、候補手のラベルと勝敗上下限を 16-bit 整数 `packed_label_bounds: u16` にパックして扱う場合は、下位 11 ビット（bits `0..=10`）に `CompactMoveLabel`（`0..1496`）、bits `11..=12` に `lower`（`SazOutcomeBound`）、bits `13..=14` に `upper`（`SazOutcomeBound`）、bit `15` に `0` を割り当てる設計と対応付けられる。`SAZ2` v4 チャンクのワイヤー上では、局面再生なしで直接読み書きできるよう `mv: u16 LE`（2B）と `lower: u8`（1B）、`upper: u8`（1B）として記録される。
-
 ## 2. 検証不変条件（Validation Invariants）
 
 `serialize_chunk`（書き出し）と `deserialize_chunk`（読み込み）の双方で、以下の不変条件が厳密に検証される。
 
 1. **WDL 分布の総和**：各局面の `root_wdl`、`outcome_wdl`、`raw_wdl` は、いずれも `u32::from(win) + u32::from(draw) + u32::from(loss) == 65535`（`SazWdl::TOTAL`）を満たさなければならない。不一致の場合は `SazSelfplayError::InvalidDistributionSum` を返す。
-2. **Prior 分布の総和**：`policy` が空でない各局面について、全エントリの `prior` の合計および `raw_prior` の合計がそれぞれ厳密に `65535` に一致しなければならない（桁溢れを防ぐため残余予算 `65535` からの減算 `checked_sub` で検証される）。なお、`policy` が 0 件の終端局面等では合計が `65535` に達しないため、`policy` は少なくとも 1 手以上のエントリを持ち合計 `65535` を満たす必要がある。
+2. **事前確率の総和**：各局面の `prior` と `raw_prior` の合計は、それぞれ `65535` でなければならない。候補手が 0 件の場合は `InvalidDistributionSum` を返す。
 3. **列挙値とタグの境界**：未知の `GameResult`、`SazTerminationReason`（`> 9`）、`EnteringKingRule`（`> 6`）、`SazOutcomeBound`（`> 2`）、および `mate_tag`（`0` または `1` 以外）はすべてデコード時に拒否される。
 
 局面の妥当性、着手の合法性、候補手の重複、`lower <= upper`、終局結果と終局理由の整合性は codec の検証対象に含まれない。
@@ -118,7 +116,7 @@ pos = SazPosition(
     raw_wdl=wdl,
     raw_mate=0,
     raw_moves_left=3200,  # 100.0 手 (100 * 32)
-    plies_left=95,
+    plies_left=1,
     requested_visits=800,
     target_weight_milli=1000,
     exploration_flags=1,
@@ -132,7 +130,7 @@ pos = SazPosition(
 game = SazGame(
     stem=board.to_sfen(),
     game_result=GameResult.BLACK_WIN,
-    termination_reason=0,  # NoLegalMoves
+    termination_reason=8,  # 後手が次の手番で投了
     entering_king_rule=3,  # Point27
     positions=[pos],
 )
@@ -151,8 +149,7 @@ Rust では `serialize_chunk` / `deserialize_chunk` に加え、チャンク内�
 
 ```rust
 use rsshogi::records::formats::sazpack::{
-    IndexedSazSelfplayGame, SazGame, SazOutcomeBound, SazPolicyEntry, SazPosition,
-    SazTerminationReason, SazWdl, deserialize_chunk, deserialize_chunk_indexed, serialize_chunk,
+    IndexedSazSelfplayGame, SazGame, deserialize_chunk, deserialize_chunk_indexed, serialize_chunk,
 };
 
 let bytes = serialize_chunk(&games)?;

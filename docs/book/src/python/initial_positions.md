@@ -59,8 +59,8 @@ assert board.turn == Color.WHITE
 |---|---|---|
 | `HANDICAP_TO_SFEN` | `Mapping[str, str]` | 日本語の手合割名（全 14 項目）をキー、SFEN 文字列を値とする読み取り専用辞書である。 |
 | `SFEN_TO_HANDICAP` | `Mapping[str, str]` | SFEN 文字列をキー、日本語の手合割名を値とする読み取り専用辞書である。 |
-| `handicap_to_sfen` | `handicap_to_sfen(handicap: str) -> str` | 手合割名に対応する SFEN 文字列を返す。未登録の名前を渡すと `KeyError` を送出する。 |
-| `sfen_to_handicap` | `sfen_to_handicap(sfen: str) -> str \| None` | SFEN 文字列に対応する手合割名を返す。該当しない場合は `None` を返す。 |
+| `handicap_to_sfen` | `handicap_to_sfen(handicap: str) -> str` | 手合割名に対応する SFEN 文字列を返す。辞書にない名前を渡すと `KeyError` を送出する。 |
+| `sfen_to_handicap` | `sfen_to_handicap(sfen: str) -> str \| None` | SFEN 文字列をマッピングのキーと照合する。手数や空白を含めて完全一致する手合割名を返し、該当しなければ `None` を返す。 |
 
 ```python
 from rsshogi.initial_positions import (
@@ -74,6 +74,7 @@ sfen = handicap_to_sfen("飛香落ち")
 assert sfen == HANDICAP_TO_SFEN["飛香落ち"]
 assert sfen_to_handicap(sfen) == "飛香落ち"
 assert SFEN_TO_HANDICAP[sfen] == "飛香落ち"
+assert sfen_to_handicap(sfen.rsplit(" ", 1)[0]) is None
 assert sfen_to_handicap("9/9/9/9/9/9/9/9/9 b - 1") is None
 ```
 

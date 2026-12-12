@@ -1,7 +1,6 @@
 # KIF フォーマット仕様
 
-KIF（柿木形式）は、日本の将棋ソフトで最も広く使われているテキスト棋譜フォーマットである。
-人間にとっての読みやすさと、移動元座標、消費時間、変化手順を含む構造的な情報量を両立している。
+KIF（柿木形式）は、指し手を手数順に記し、移動元、消費時間、変化手順を保存できるテキスト棋譜形式である。
 
 ## 基本構造と文字コード
 
@@ -15,8 +14,9 @@ KIF ファイルは以下の要素を上から順に並べて構成する。
 ### 文字コード
 
 従来ソフトとの互換性のため `.kif`（Shift_JIS / cp932）と `.kifu`（UTF-8）の双方が使われる。
-`rsshogi` のバイト列パーサ（Rust の `parse_kif_bytes`、Python の `Record.from_kif_file`）は、UTF-8 BOM の有無および UTF-8 / Shift_JIS（Windows-31J / cp932）を自動判別してデコードする。
-書き出し時は UTF-8 がデフォルトであり、オプション指定により Shift_JIS（cp932）での出力にも対応する。
+Rust の `parse_kif_bytes` は UTF-8 と Shift_JIS のバイト列を読み込める。Rust の書き出し用 `ExportOptions` の既定値は UTF-8 である。
+Python の `Record.from_kif_file` と `write_kif` は、`.kifu` なら UTF-8、その他の拡張子なら Shift_JIS を既定で使う。
+ファイルの拡張子と実際の文字コードが異なる場合は `encoding` を指定する。Windows-31J のファイルには `encoding="cp932"` を使える。
 
 ## 1. ヘッダとメタデータ
 
@@ -160,7 +160,7 @@ KI2 では、時間切れや反則など、要約行で勝者を明示できる�
 ```python
 from rsshogi.record import Record
 
-# UTF-8 の KIF ファイルを読み込む（cp932 のファイルには encoding="cp932" を指定する）
+# UTF-8 の .kif ファイルは文字コードを明示する
 record = Record.from_kif_file("sample.kif", encoding="utf-8")
 
 # KIF 文字列の生成と保存
@@ -173,7 +173,7 @@ record.write_kif("output.kif", encoding="utf-8")
 ```rust
 use rsshogi::records::formats::{
     common::{ExportOptions, TextEncoding},
-    kif::{export_kif, export_kif_bytes_with_options, parse_kif_bytes, parse_kif_str},
+    kif::{export_kif, export_kif_bytes_with_options, parse_kif_str},
 };
 
 let record = parse_kif_str(kif_str)?;
