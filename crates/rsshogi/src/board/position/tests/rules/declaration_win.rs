@@ -1,9 +1,11 @@
+#[cfg(feature = "initial-positions")]
 use crate::board::InitialPosition;
 use crate::board::position::DeclarationDetail;
 use crate::types::{
     Bitboard, Color, EnteringKingRule, HandPiece, MOVE_NONE, MOVE_WIN, PieceType, Rank, Square,
 };
 
+#[cfg(feature = "initial-positions")]
 fn required_points_for(rule: EnteringKingRule, initial_position: InitialPosition) -> i32 {
     let mut pos =
         crate::board::position_from_sfen(initial_position.to_sfen()).expect("valid initial sfen");
@@ -31,6 +33,20 @@ fn test_declaration_win_fails_on_insufficient_points() {
     pos.set_entering_king_rule(crate::types::EnteringKingRule::Point27);
 
     assert_eq!(pos.declaration_win_move(), MOVE_NONE, "insufficient points should fail");
+}
+
+#[test]
+fn test_declaration_win_excludes_enemy_major_in_camp() {
+    // 自駒は成大駒2枚を含む10枚で18点、持駒9点。敵の角を数えると28点を超える。
+    let sfen = "K+N5+Lb/G+L+P+B1+R+P2/3+P2G2/9/2+p+n5/3s2+ss1/3+p+p1+s1+r/7g+n/6g+nk b 2L7P5p 1";
+    let mut pos = crate::board::position_from_sfen(sfen).expect("valid sfen");
+    pos.set_entering_king_rule(EnteringKingRule::Point27);
+    assert!(!pos.is_in_check());
+    assert!(matches!(
+        pos.evaluate_declaration().detail,
+        DeclarationDetail::PointRule { points: 27, enough_pieces: true, .. }
+    ));
+    assert_eq!(pos.declaration_win_move(), MOVE_NONE);
 }
 
 #[test]
@@ -232,6 +248,7 @@ fn test_evaluate_declaration_consistency_with_declaration_win_move() {
     }
 }
 
+#[cfg(feature = "initial-positions")]
 #[test]
 fn test_entering_king_required_points_for_standard_rules() {
     assert_eq!(required_points_for(EnteringKingRule::Point27, InitialPosition::Standard), 28);
@@ -246,6 +263,7 @@ fn test_entering_king_required_points_for_standard_rules() {
     );
 }
 
+#[cfg(feature = "initial-positions")]
 #[test]
 fn test_entering_king_required_points_for_handicap_rules() {
     assert_eq!(

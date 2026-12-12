@@ -24,6 +24,73 @@ PieceType = types_mod.PieceType
 Piece = types_mod.Piece
 Bitboard = types_mod.Bitboard
 MoveType = types_mod.MoveType
+Hand = types_mod.Hand
+
+
+def test_type_constructor_defaults() -> None:
+    assert Color() == Color(None) == Color.BLACK
+    assert PieceType() == PieceType(None) == PieceType.NO_PIECE_TYPE
+    assert Piece() == Piece(None) == Piece(0)
+    assert Square() == Square(None) == Square.NONE
+
+
+def test_square_none_roundtrip_and_symmetry() -> None:
+    square = Move.from_usi("P*5e").to_apery().from_sq
+    assert square == Square.NONE
+    assert square.to_usi() == str(square) == "none"
+    assert Square.from_usi(square.to_usi()) == square
+    assert Square(int(square)) == square
+    assert square.flip_side() == square.mirror_file() == square
+
+
+@pytest.mark.parametrize("move_type", [Move, Move32, AperyMove, AperyMove32])
+def test_raw_move_cannot_return_out_of_range_square(move_type) -> None:
+    with pytest.raises(ValueError, match="invalid square"):
+        _ = move_type(127).to_sq
+    if move_type in (Move, Move32):
+        with pytest.raises(ValueError, match="invalid square"):
+            _ = move_type(127 << 7).from_sq
+
+
+def test_bitboard_rejects_missing_square_without_mutation() -> None:
+    bb = Bitboard.from_square(Square.from_usi("5e"))
+    before = bb.parts
+    for operation in (Bitboard.from_square, bb.set, bb.clear, bb.test):
+        with pytest.raises(ValueError, match="square must be on board"):
+            operation(Square.NONE)
+        assert bb.parts == before
+
+
+def test_mutable_constants_return_independent_values() -> None:
+    empty = Bitboard.EMPTY
+    full = Bitboard.ALL
+    hand = Hand.ZERO
+    empty.set(Square(0))
+    assert full.pop_lsb() is not None
+    hand.add(PieceType.PAWN)
+    assert empty.count() == 1
+    assert full.count() == 80
+    assert hand.count(PieceType.PAWN) == 1
+    assert Bitboard.EMPTY.is_empty()
+    assert Bitboard.ALL.count() == 81
+    assert Hand.ZERO.is_empty()
+
+
+def test_hand_count_errors_preserve_hand() -> None:
+    hand = Hand()
+    hand.add(PieceType.PAWN)
+    hand.add(PieceType.ROOK, None)
+    assert hand.count(PieceType.PAWN) == hand.count(PieceType.ROOK) == 1
+    before = int(hand)
+    with pytest.raises(ValueError, match="underflow"):
+        hand.sub(PieceType.PAWN, 2)
+    assert int(hand) == before
+    with pytest.raises(ValueError, match="overflow"):
+        hand.add(PieceType.ROOK, 3)
+    assert int(hand) == before
+    hand.sub(PieceType.PAWN, None)
+    hand.sub(PieceType.ROOK)
+    assert hand.is_empty()
 
 
 def test_sfen_roundtrip_startpos() -> None:
@@ -31,6 +98,15 @@ def test_sfen_roundtrip_startpos() -> None:
     sfen = board.to_sfen()
     clone = Board(sfen)
     assert clone.to_sfen() == sfen
+
+
+@pytest.mark.parametrize("side", ["b", "w"])
+def test_board_to_sfen_without_ply(side: str) -> None:
+    key = f"lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL {side} -"
+    board = Board(f"{key} 37")
+    assert board.to_sfen() == board.to_sfen(True) == board.to_sfen(include_ply=True) == f"{key} 37"
+    assert board.to_sfen(False) == board.to_sfen(include_ply=False) == key
+    assert board.to_sfen() == f"{key} 37"
 
 
 def test_from_usi_constructors_for_types() -> None:
@@ -437,6 +513,18 @@ def test_parse_and_normalize_usi_position() -> None:
         normalize_usi_position("position startpos moves 7g7f")
         == "lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2"
     )
+
+
+def test_usi_position_replay_preserves_board_at_ply_limit() -> None:
+    board = Board()
+    original = board.to_sfen()
+    assert parse_usi_position("position\tstartpos").to_sfen() == original
+    initial = original.rsplit(" ", 1)[0]
+    command = f"position\tsfen {initial} 65535 moves 7g7f"
+    for apply in (parse_usi_position, parse_usi_position_parts, normalize_usi_position, board.set_usi_position):
+        with pytest.raises(ValueError, match="illegal move"):
+            apply(command)
+    assert board.to_sfen() == original
 
 
 def test_push_pop_peek_and_push_usi() -> None:

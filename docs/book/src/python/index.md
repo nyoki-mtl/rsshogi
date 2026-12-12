@@ -217,9 +217,9 @@ from rsshogi.numpy import (
 | 関数 | モジュール | 説明 |
 |---|---|---|
 | [`to_move(mv)`](move.md#to_move) | `rsshogi.core` | `Move`、`Move32`、または `0..=65535` の `int` を `Move` に変換する（範囲外の整数は `ValueError`）。 |
-| [`parse_usi_position(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | USI `position` 文字列を解析し、`(初期局面の SFEN, 合法手の Move リスト)` のタプルを返す。 |
+| [`parse_usi_position(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | USI `position` の初期局面に手順を適用した `Board` を返す。 |
 | [`parse_usi_position_parts(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | USI `position` 文字列を初期局面 SFEN、指し手列、最終局面 SFEN に分解する。 |
-| [`normalize_usi_position(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | USI `position` 文字列を検証し、正規化された `"position startpos ..."` または `"position sfen ..."` 文字列へ変換する。 |
+| [`normalize_usi_position(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | 最終局面の SFEN を返す。空文字列、または手順を指定しない平手の初期局面では `"startpos"` を返す。 |
 | [`decode_pack(data)`](record.md#pack-形式の一括読み書き) | `rsshogi.record` | `pack` バイト列から全対局を `list[Record]` として復号する。 |
 | [`decode_pack_file(path)`](record.md#pack-形式の一括読み書き) | `rsshogi.record` | `pack` ファイルから全対局を `list[Record]` として読み込む。 |
 | [`write_pack(records)`](record.md#pack-形式の一括読み書き) | `rsshogi.record` | 複数の `Record` を `pack` バイト列へシリアライズする。 |

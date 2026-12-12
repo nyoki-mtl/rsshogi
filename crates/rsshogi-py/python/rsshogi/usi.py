@@ -34,7 +34,7 @@ class UsiScore(int):
     def to_string(self) -> str:
         if self.is_mate_score():
             ply = self.mate_in_ply()
-            return "mate" if ply == 0 else f"mate {ply}"
+            return "mate +" if ply == 0 else f"mate {ply}"
         if self.is_mated_score():
             ply = self.mated_in_ply()
             return "mate -" if ply == 0 else f"mate -{ply}"

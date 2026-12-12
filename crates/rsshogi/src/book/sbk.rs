@@ -1122,14 +1122,15 @@ fn scan_sbook_bytes(bytes: &[u8]) -> Result<SbkScan, BookError> {
 #[cfg(test)]
 fn read_state_id_from_wire_payload(payload: &[u8]) -> Result<Option<i32>, BookError> {
     let mut input = WireInput::new(payload);
+    let mut id = None;
     while !input.is_empty() {
         let (field, wire_type) = input.read_tag()?;
         match (field, wire_type) {
-            (FIELD_STATE_ID, 0) => return Ok(Some(input.read_i32()?)),
+            (FIELD_STATE_ID, 0) => id = Some(input.read_i32()?),
             _ => input.skip_value(wire_type)?,
         }
     }
-    Ok(None)
+    Ok(id)
 }
 
 fn decode_state_payload(payload: &[u8]) -> Result<RawSbkState, BookError> {
@@ -1356,6 +1357,32 @@ fn piece_type_to_sbk_index(piece_type: PieceType) -> Option<u32> {
     }
 }
 
+fn decode_tag(tag: u64) -> Result<(u32, u32), BookError> {
+    let tag = u32::try_from(tag).map_err(|_| BookError::InvalidFormat("field too large"))?;
+    let field = tag >> 3;
+    if field == 0 {
+        return Err(BookError::InvalidFormat("protobuf field number must be non-zero"));
+    }
+    Ok((field, tag & 7))
+}
+
+fn decode_varint(mut next_byte: impl FnMut() -> Result<u8, BookError>) -> Result<u64, BookError> {
+    let mut value = 0u64;
+    for shift in (0..63).step_by(7) {
+        let byte = next_byte()?;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+    }
+    // 10 バイト目は最上位の 1 ビットだけを格納できる。
+    let last = next_byte()?;
+    if last > 1 {
+        return Err(BookError::InvalidFormat("protobuf varint overflow"));
+    }
+    Ok(value | (u64::from(last) << 63))
+}
+
 #[derive(Debug)]
 struct WireInput<'a> {
     bytes: &'a [u8],
@@ -1372,33 +1399,16 @@ impl<'a> WireInput<'a> {
     }
 
     fn read_tag(&mut self) -> Result<(u32, u32), BookError> {
-        let tag = self.read_varint()?;
-        let field =
-            u32::try_from(tag >> 3).map_err(|_| BookError::InvalidFormat("field too large"))?;
-        let wire_type = u32::try_from(tag & 0x07)
-            .map_err(|_| BookError::InvalidFormat("wire type too large"))?;
-        if field == 0 {
-            return Err(BookError::InvalidFormat("protobuf field number must be non-zero"));
-        }
-        Ok((field, wire_type))
+        decode_tag(self.read_varint()?)
     }
 
     fn read_varint(&mut self) -> Result<u64, BookError> {
-        let mut shift = 0;
-        let mut value = 0u64;
-        loop {
-            if shift >= 64 {
-                return Err(BookError::InvalidFormat("protobuf varint is too long"));
-            }
+        decode_varint(|| {
             let byte =
                 *self.bytes.get(self.pos).ok_or(BookError::InvalidFormat("truncated protobuf"))?;
             self.pos += 1;
-            value |= u64::from(byte & 0x7f) << shift;
-            if byte & 0x80 == 0 {
-                return Ok(value);
-            }
-            shift += 7;
-        }
+            Ok(byte)
+        })
     }
 
     fn read_i32(&mut self) -> Result<i32, BookError> {
@@ -1633,6 +1643,23 @@ mod tests {
         assert!(entry.moves().is_empty());
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_sbk_lookup_uses_last_id_in_each_state() {
+        let path = temp_path("repeated-state-id");
+        let bytes = encode_sbook(vec![encode_state(vec![
+            field_varint(FIELD_STATE_ID, 7),
+            field_varint(FIELD_STATE_ID, 42),
+            field_string(FIELD_STATE_POSITION, InitialPosition::Standard.to_sfen()),
+        ])]);
+        fs::write(&path, bytes).unwrap();
+        let book = SbkBook::open(&path).unwrap();
+        let first = book.lookup_state_id(7).unwrap();
+        let last = book.lookup_state_id(42).unwrap();
+        fs::remove_file(path).unwrap();
+        assert!(first.is_none(), "{first:?}");
+        assert_eq!(last.unwrap().state_id(), Some(42));
     }
 
     #[test]

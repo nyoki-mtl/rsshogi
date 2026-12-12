@@ -83,11 +83,9 @@ pub fn export_usi_position_with_options(
 
     let mut move_tokens = Vec::new();
     for mv in record.main_moves() {
-        if !position.is_legal_move(mv.mv()) {
-            return Err(RecordError::IllegalMove.into());
-        }
+        let mv32 = position.move32_from_move(mv.mv());
+        position.try_apply_move32(mv32).map_err(|_| RecordError::IllegalMove)?;
         move_tokens.push(mv.mv().to_usi());
-        position.apply_move(mv.mv());
     }
 
     if options.include_special_tokens
@@ -117,7 +115,10 @@ pub fn parse_usi_position_with_options(
     if text.is_empty() {
         return Err(UsiPositionError::Empty);
     }
-    let text = text.strip_prefix("position ").map_or(text, str::trim);
+    let text = text
+        .strip_prefix("position")
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map_or(text, str::trim_start);
     let tokens: Vec<&str> = text.split_whitespace().collect();
     if tokens.is_empty() {
         return Err(UsiPositionError::Empty);
@@ -255,6 +256,31 @@ mod tests {
             export_usi_position(&record).expect("export"),
             "position startpos moves 7g7f 3c3d"
         );
+    }
+
+    #[test]
+    fn parse_position_command_with_tab_separator() {
+        let record = parse_usi_position("position\tstartpos moves 7g7f").expect("parse");
+        assert_eq!(export_usi_position(&record).unwrap(), "position startpos moves 7g7f");
+    }
+
+    #[test]
+    fn position_with_no_ply_capacity_rejects_a_move() {
+        let sfen = crate::board::hirate_position().to_sfen(Some(i32::from(u16::MAX)));
+        let command = format!("position\tsfen {sfen} moves 7g7f");
+        assert!(matches!(
+            parse_usi_position(&command),
+            Err(UsiPositionError::Record(RecordError::IllegalMove))
+        ));
+
+        let mut record = Record::new(sfen).unwrap();
+        record
+            .append_move(record.root_id(), MoveEntry::new(Move::from_usi("7g7f").unwrap()))
+            .unwrap();
+        assert!(matches!(
+            export_usi_position(&record),
+            Err(UsiPositionError::Record(RecordError::IllegalMove))
+        ));
     }
 
     #[test]

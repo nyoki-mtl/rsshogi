@@ -81,20 +81,15 @@ pub(super) struct FileField {
 }
 
 fn read_varint(reader: &mut impl Read, remaining: &mut u64) -> Result<u64, BookError> {
-    let mut value = 0u64;
-    for shift in (0..64).step_by(7) {
+    super::decode_varint(|| {
         if *remaining == 0 {
             return Err(BookError::InvalidFormat("truncated protobuf"));
         }
         let mut byte = [0];
         reader.read_exact(&mut byte)?;
         *remaining -= 1;
-        value |= u64::from(byte[0] & 0x7f) << shift;
-        if byte[0] & 0x80 == 0 {
-            return Ok(value);
-        }
-    }
-    Err(BookError::InvalidFormat("protobuf varint is too long"))
+        Ok(byte[0])
+    })
 }
 
 pub(super) fn next_field<R: Read + Seek>(
@@ -106,12 +101,7 @@ pub(super) fn next_field<R: Read + Seek>(
         return Ok(None);
     }
     let mut remaining = limit - start;
-    let tag = read_varint(reader, &mut remaining)?;
-    let field = u32::try_from(tag >> 3).map_err(|_| BookError::InvalidFormat("field too large"))?;
-    let wire_type = (tag & 0x07) as u32;
-    if field == 0 {
-        return Err(BookError::InvalidFormat("protobuf field number must be non-zero"));
-    }
+    let (field, wire_type) = super::decode_tag(read_varint(reader, &mut remaining)?)?;
     let payload_bytes = match wire_type {
         0 => {
             let before = remaining;
@@ -188,8 +178,8 @@ pub(super) fn scan_file<R: Read + Seek>(reader: &mut R) -> Result<SbkScan, BookE
                     if (state_field.field, state_field.wire_type) == (FIELD_STATE_ID, 0) {
                         reader.seek(SeekFrom::Start(state_field.payload_offset))?;
                         let mut remaining = state_field.payload_bytes;
+                        // 本体のデコードと同様に、同じ ID フィールドの最後の値を使う。
                         state_id = Some(read_varint(reader, &mut remaining)? as u32 as i32);
-                        break;
                     }
                 }
                 scan.states.push(SbkStateOffset {

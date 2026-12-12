@@ -113,16 +113,7 @@ fn board_prefixes() -> [(u16, u8, PieceType); 8] {
     ]
 }
 
-pub(super) fn read_board_piece_fast(reader: &mut BitReader<'_>) -> Result<Piece, PackedSfenError> {
-    read_board_piece(reader)
-}
-
-#[cfg(test)]
-pub(super) fn read_hand_piece_fast(reader: &mut BitReader<'_>) -> Result<Piece, PackedSfenError> {
-    read_hand_piece(reader)
-}
-
-pub(super) fn read_board_piece(reader: &mut BitReader<'_>) -> Result<Piece, PackedSfenError> {
+fn read_board_piece(reader: &mut BitReader<'_>) -> Result<Piece, PackedSfenError> {
     let piece_type = read_prefix(reader, &board_prefixes())?;
     if piece_type == PieceType::NONE {
         return Ok(Piece::NONE);
@@ -130,14 +121,6 @@ pub(super) fn read_board_piece(reader: &mut BitReader<'_>) -> Result<Piece, Pack
     let promoted = if piece_type == PieceType::GOLD { false } else { reader.read_one_bit()? };
     let color = if reader.read_one_bit()? { Color::WHITE } else { Color::BLACK };
     Ok(Piece::from_parts(color, if promoted { piece_type.promote() } else { piece_type }))
-}
-
-#[cfg(test)]
-pub(super) fn read_hand_piece(reader: &mut BitReader<'_>) -> Result<Piece, PackedSfenError> {
-    match read_suffix_piece(reader)? {
-        SuffixPiece::Hand(piece) => Ok(piece),
-        SuffixPiece::Box(_) => Ok(Piece::NONE),
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -275,7 +258,7 @@ impl PackedSfen {
             if square.raw() == black_king as i8 || square.raw() == white_king as i8 {
                 continue;
             }
-            let piece = read_board_piece_fast(&mut reader)?;
+            let piece = read_board_piece(&mut reader)?;
             if !piece.is_empty() {
                 let Some(index) = inventory_index(piece.piece_type()) else {
                     return Err(PackedSfenError::InvalidPieceCode);

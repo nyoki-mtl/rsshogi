@@ -17,6 +17,40 @@ from rsshogi.book import (
 from rsshogi.core import Board, Move
 
 
+def test_native_get_with_flipped(tmp_path: Path):
+    board = Board()
+    flipped = Board(board.to_sfen_flipped())
+    path = tmp_path / "flipped.book"
+    candidate = NativeCandidate(Move.from_usi("3c3d"), NativeScore.cp(-73, NativeBound.Lower), 19)
+    builder = NativeBookBuilder(path)
+    builder.push(NativeBookPosition(NativeBookEntry(flipped, [candidate])))
+    builder.finish()
+    book = NativeBook.open(path)
+    assert book.get(board) is None
+    entry = book.get_with_flipped(board)
+    assert entry is not None
+    assert entry.key == NativeBookEntry(board).key
+    assert entry.position().to_sfen(False) == board.to_sfen(False)
+    (restored,) = entry.candidates
+    assert restored.mv.to_usi() == "7g7f"
+    assert (restored.score.value, restored.score.bound, restored.depth, restored.display_order) == (
+        -73,
+        NativeBound.Lower,
+        19,
+        0,
+    )
+    assert book.get_with_flipped(flipped).candidates[0].mv.to_usi() == "3c3d"
+    missing = Board("lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2")
+    assert book.get_with_flipped(missing) is None
+    del book
+    editor = NativeBookEditor.open(path)
+    editor.upsert_position(NativeBookPosition(NativeBookEntry(board)))
+    editor.save()
+    editor.close()
+    book = NativeBook.open(path)
+    assert book.get_with_flipped(board).candidates == []
+
+
 @pytest.mark.parametrize("depth_kind", [0, 1, 2, 3, 2**32 - 1])
 def test_native_depth_kind_roundtrip(tmp_path: Path, depth_kind: int):
     path = tmp_path / "depth-kind.rsbk"

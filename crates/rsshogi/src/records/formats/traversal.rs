@@ -118,15 +118,11 @@ where
             RecordEntry::Move(mv_record) => {
                 let mv16 = mv_record.mv();
                 let current_ply = frame_ply + 1;
-                if !pos.is_legal_move(mv16) {
-                    return Err(TraversalError::IllegalMove {
-                        node_id: child_id.raw(),
-                        ply: current_ply,
-                    });
-                }
-
                 let mv32 = pos.move32_from_move(mv16);
-                pos.apply_move32(mv32);
+                pos.try_apply_move32(mv32).map_err(|_| TraversalError::IllegalMove {
+                    node_id: child_id.raw(),
+                    ply: current_ply,
+                })?;
 
                 let event = TraversalNode {
                     node_id: child_id,
@@ -200,11 +196,11 @@ pub fn position_at(record: &Record, target: RecordNodeId) -> Result<Position, Tr
     for (idx, &node_id) in path.iter().enumerate() {
         let node = record.node(node_id);
         if let Some(mv_record) = node.mv() {
-            let mv16 = mv_record.mv();
-            if !pos.is_legal_move(mv16) {
-                return Err(TraversalError::IllegalMove { node_id: node_id.raw(), ply: idx + 1 });
-            }
-            pos.apply_move(mv16);
+            let mv32 = pos.move32_from_move(mv_record.mv());
+            pos.try_apply_move32(mv32).map_err(|_| TraversalError::IllegalMove {
+                node_id: node_id.raw(),
+                ply: idx + 1,
+            })?;
         }
     }
     Ok(pos)

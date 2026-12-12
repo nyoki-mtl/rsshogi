@@ -5,6 +5,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.7.6] - 2026-12-12
+
+### Added
+
+- Python の `NativeBook.get_with_flipped(board)` を追加し、直接一致がない場合に先後反転した局面を照会できるようにした。
+- Python の `Board.to_sfen(include_ply=False)` で手数を省略できるようにした。引数省略時は従来どおり手数を含む。
+
+### Changed
+
+- 入玉宣言では敵陣の駒数を先に数え、必要枚数に達しないときは持点計算を省く。
+
+### Fixed
+
+- Rust と Python で盤外升を USI の `"none"` として往復できるようにし、左右反転と 180 度回転でも盤外升を保つようにした。
+- Python の型コンストラクタと `Hand.add()`、`Hand.sub()` の省略引数を型スタブに揃えた。持駒の過不足や盤外升のビットボード操作は `ValueError` を返す。
+- Python の `Bitboard.EMPTY`、`Bitboard.ALL`、`Hand.ZERO` を参照するたびに独立した値を返すようにした。USI の手数不明の詰みは `mate +` として再出力する。
+- 棋譜の読み込み、出力、編集で、手数上限を超える着手をエラーとして扱う。成りフラグ付きの駒打ちを拒否し、不正な分岐への移動で本譜を変更しない。
+- CSA の不正な指し手と KIF の時間オーバーフローを拒否する。USI の局面コマンドでタブ区切りを扱い、sbinpack の手数や指し手番号の整数切り詰めを防ぐ。
+- SBK の破損した整数と範囲外のフィールド番号を拒否し、同じ state 内に ID フィールドが複数ある場合も、索引とデコード結果で最後の値を使う。
+- Python の AVX2 版で、バインディングに加えて依存先の Rust 本体にも AVX2 のビルド設定を適用する。
+
 ## [1.7.5] - 2026-11-08
 
 ### Changed
@@ -832,7 +853,8 @@ identical to 1.0.0.
 
 - The standard and AVX2 Python distributions are mutually exclusive because both provide the same import package.
 
-[Unreleased]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.5...HEAD
+[Unreleased]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.6...HEAD
+[1.7.6]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.4...v1.7.5
 [1.7.4]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.3...v1.7.4
 [1.7.0]: https://github.com/nyoki-mtl/rsshogi/compare/v1.6.0...v1.7.0

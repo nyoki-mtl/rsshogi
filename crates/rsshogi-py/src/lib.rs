@@ -140,14 +140,14 @@ impl PyMove {
 
     #[allow(clippy::wrong_self_convention)]
     #[getter]
-    fn from_sq(&self) -> PySquare {
-        PySquare::from_square(self.inner.from_sq())
+    fn from_sq(&self) -> PyResult<PySquare> {
+        PySquare::try_from_square(self.inner.from_sq())
     }
 
     #[allow(clippy::wrong_self_convention)]
     #[getter]
-    fn to_sq(&self) -> PySquare {
-        PySquare::from_square(self.inner.to_sq())
+    fn to_sq(&self) -> PyResult<PySquare> {
+        PySquare::try_from_square(self.inner.to_sq())
     }
 
     #[getter]
@@ -262,14 +262,14 @@ impl PyAperyMove {
 
     #[allow(clippy::wrong_self_convention)]
     #[getter]
-    fn from_sq(&self) -> PySquare {
-        PySquare::from_square(self.inner.from_sq())
+    fn from_sq(&self) -> PyResult<PySquare> {
+        PySquare::try_from_square(self.inner.from_sq())
     }
 
     #[allow(clippy::wrong_self_convention)]
     #[getter]
-    fn to_sq(&self) -> PySquare {
-        PySquare::from_square(self.inner.to_sq())
+    fn to_sq(&self) -> PyResult<PySquare> {
+        PySquare::try_from_square(self.inner.to_sq())
     }
 
     #[getter]
@@ -372,14 +372,14 @@ impl PyAperyMove32 {
 
     #[allow(clippy::wrong_self_convention)]
     #[getter]
-    fn from_sq(&self) -> PySquare {
-        PySquare::from_square(self.inner.from_sq())
+    fn from_sq(&self) -> PyResult<PySquare> {
+        PySquare::try_from_square(self.inner.from_sq())
     }
 
     #[allow(clippy::wrong_self_convention)]
     #[getter]
-    fn to_sq(&self) -> PySquare {
-        PySquare::from_square(self.inner.to_sq())
+    fn to_sq(&self) -> PyResult<PySquare> {
+        PySquare::try_from_square(self.inner.to_sq())
     }
 
     #[getter]
@@ -516,14 +516,14 @@ impl PyMove32 {
 
     #[allow(clippy::wrong_self_convention)]
     #[getter]
-    fn from_sq(&self) -> PySquare {
-        PySquare::from_square(self.inner.from_sq())
+    fn from_sq(&self) -> PyResult<PySquare> {
+        PySquare::try_from_square(self.inner.from_sq())
     }
 
     #[allow(clippy::wrong_self_convention)]
     #[getter]
-    fn to_sq(&self) -> PySquare {
-        PySquare::from_square(self.inner.to_sq())
+    fn to_sq(&self) -> PyResult<PySquare> {
+        PySquare::try_from_square(self.inner.to_sq())
     }
 
     #[getter]
@@ -2193,9 +2193,9 @@ impl PyRecord {
                     "invalid move value at index {index}: {usi}"
                 )));
             }
-            if !pos.is_legal_move32(mv32) {
-                return Err(PyValueError::new_err(format!("illegal move at index {index}: {usi}")));
-            }
+            pos.try_apply_move32(mv32).map_err(|_| {
+                PyValueError::new_err(format!("illegal move at index {index}: {usi}"))
+            })?;
 
             let mut engine_info = EngineInfo::new()
                 .with_eval(optional_index(&evals, index).map(Eval::from_i32))
@@ -2229,7 +2229,6 @@ impl PyRecord {
                     .with_elapsed_ms(optional_index(&move_times_ms, index))
                     .with_engine_info(engine_info),
             });
-            pos.apply_move32(mv32);
         }
 
         let terminal =
@@ -2831,7 +2830,7 @@ fn collect_record_psv_entries(
                 out.append(PyBytes::new(py, &value))?;
             }
 
-            current_position.apply_move32(mv32);
+            current_position.try_apply_move32(mv32).map_err(move_apply_error)?;
         }
 
         for (index, &child_id) in record.children(current_id).iter().enumerate().rev() {
@@ -3281,8 +3280,10 @@ impl PyBoard {
         Ok(Self { position })
     }
 
-    fn to_sfen(&self) -> String {
-        self.position.to_sfen(None)
+    /// Serialize the position, optionally omitting the move number.
+    #[pyo3(signature = (include_ply=true))]
+    fn to_sfen(&self, include_ply: bool) -> String {
+        self.position.to_sfen(if include_ply { None } else { Some(-1) })
     }
 
     fn to_sfen_flipped(&self) -> String {
@@ -3958,9 +3959,9 @@ pub(crate) fn sbinpack_chain_to_record(
     let mut parent = record.root_id();
     let mut replay = pos;
     for entry in &chain.moves {
-        if !entry.mv.is_normal() || !replay.is_legal_move32(entry.mv) {
-            return Err(format!("illegal sbinpack move: {}", entry.mv.to_move().to_usi()));
-        }
+        replay
+            .try_apply_move32(entry.mv)
+            .map_err(|_| format!("illegal sbinpack move: {}", entry.mv.to_move().to_usi()))?;
         let mv = entry.mv.to_move();
         parent = record
             .append_move_with_annotation(
@@ -3971,7 +3972,6 @@ pub(crate) fn sbinpack_chain_to_record(
                 )),
             )
             .map_err(|err| err.to_string())?;
-        replay.apply_move32(entry.mv);
     }
     record
         .set_main_terminal(SpecialMoveEntry::new(special_move_from_game_result(result), result))
@@ -4145,7 +4145,10 @@ fn parse_usi_position_parts_inner(position: &str) -> PyResult<ParsedUsiPosition>
         return Err(PyValueError::new_err("USI position string must not be empty"));
     }
 
-    let text = if let Some(rest) = text.strip_prefix("position ") { rest.trim() } else { text };
+    let text = text
+        .strip_prefix("position")
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map_or(text, str::trim_start);
 
     let tokens: Vec<&str> = text.split_whitespace().collect();
     if tokens.is_empty() {
@@ -4205,12 +4208,9 @@ fn parse_usi_position_parts_inner(position: &str) -> PyResult<ParsedUsiPosition>
                     "invalid move value '{usi}' in USI position: {position}"
                 )));
             }
-            if !pos.is_legal_move32(mv) {
-                return Err(PyValueError::new_err(format!(
-                    "illegal move '{usi}' in USI position: {position}"
-                )));
-            }
-            pos.apply_move32(mv);
+            pos.try_apply_move32(mv).map_err(|_| {
+                PyValueError::new_err(format!("illegal move '{usi}' in USI position: {position}"))
+            })?;
             moves.push(mv16);
         }
     }
@@ -4330,15 +4330,14 @@ fn normalize_record_moves(
                 "from_dict: moves[{index}] could not be normalized against current position"
             )));
         }
-        if !pos.is_legal_move(mv16) {
-            return Err(PyValueError::new_err(format!(
+        pos.try_apply_move32(mv).map_err(|_| {
+            PyValueError::new_err(format!(
                 "from_dict: moves[{index}] is illegal in current position"
-            )));
-        }
+            ))
+        })?;
 
         normalized
             .push(PyMoveEntry { inner: MoveEntry::new(mv16), annotation: mv_record.annotation });
-        pos.apply_move(mv16);
     }
 
     Ok(normalized)
@@ -5648,7 +5647,7 @@ mod tests {
         let mut board = PyBoard::new(None).expect("board init");
         board.set_usi_position("startpos moves 7g7f 3c3d").expect("position should parse");
         assert_eq!(
-            board.to_sfen(),
+            board.to_sfen(true),
             "lnsgkgsnl/1r5b1/pppppp1pp/6p2/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL b - 3"
         );
     }

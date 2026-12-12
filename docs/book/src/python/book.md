@@ -38,6 +38,11 @@ entry = book.get(board)
 record = book.record(board)
 ```
 
+`book.get_with_flipped(board)` は直接一致がない場合に、盤面を 180 度回転し、駒色と手番を交換した局面を照会する。
+候補手が空でも直接一致を優先し、どちらにも未登録なら `None` を返す。
+返すキーと指し手は問い合わせた局面の向きに揃い、手番視点の評価値、深さと表示順位は保持する。
+照会に伴う例外は `get(board)` と同じである。
+
 新規構築では `NativeBookBuilder(path, metadata=None, block_positions=64)` の `block_positions` をキーワードで指定できる。
 範囲は 1..=16384、既定と推奨値は 64 である。
 保存値は `book.block_positions` で取得し、`editor.compact()` と `salvage_prefix()` でも元の値を維持する。

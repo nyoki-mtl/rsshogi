@@ -58,7 +58,7 @@ Board(sfen: str | None = None) -> Board
 |---|---|---|---|
 | `copy()` / `__copy__()` | なし | `Board` | 現在の盤面と着手履歴を複製した新しい `Board` を返す。 |
 | `reset()` | なし | `None` | 盤面を平手初期局面に戻し、着手履歴をクリアする。 |
-| `to_sfen()` | なし | `str` | 現在局面を SFEN 文字列として返す。 |
+| `to_sfen(include_ply=True)` | `include_ply: bool = True` | `str` | 現在局面を SFEN 文字列として返す。`include_ply=False` の場合は末尾の手数を省略する。 |
 | `to_sfen_flipped()` | なし | `str` | 現在局面を先後反転（盤面を 180 度回転し、駒色と手番を反転）した SFEN 文字列として返す。盤面自体は変更しない。 |
 | `set_sfen(sfen)` | `sfen: str` | `None` | 指定した SFEN 文字列で盤面を上書きする。不正な SFEN は `ValueError` を送出する。 |
 | `set_usi_position(position)` | `position: str` | `None` | USI の `position` コマンド文字列から初期局面と手順を読み込んで適用する。 |

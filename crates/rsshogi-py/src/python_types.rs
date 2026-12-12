@@ -33,6 +33,7 @@ pub struct PyColor {
 #[allow(non_snake_case)]
 impl PyColor {
     #[new]
+    #[pyo3(signature = (value=None))]
     fn new(value: Option<i8>) -> PyResult<Self> {
         let value = value.unwrap_or(Color::BLACK.raw());
         let color =
@@ -121,6 +122,7 @@ pub struct PyPieceType {
 #[allow(non_snake_case)]
 impl PyPieceType {
     #[new]
+    #[pyo3(signature = (value=None))]
     fn new(value: Option<i8>) -> PyResult<Self> {
         let value = value.unwrap_or(PieceType::NONE.raw());
         let piece_type = PieceType::new(value);
@@ -282,6 +284,7 @@ pub struct PyPiece {
 #[allow(dead_code)]
 impl PyPiece {
     #[new]
+    #[pyo3(signature = (value=None))]
     fn new(value: Option<i8>) -> PyResult<Self> {
         let value = value.unwrap_or(Piece::NONE.raw());
         let piece = Piece::new(value);
@@ -377,13 +380,9 @@ pub struct PySquare {
 #[allow(non_snake_case)]
 impl PySquare {
     #[new]
+    #[pyo3(signature = (value=None))]
     fn new(value: Option<i8>) -> PyResult<Self> {
-        let value = value.unwrap_or(Square::NONE.raw());
-        let sq = Square::new(value);
-        if !sq.is_valid() {
-            return Err(PyValueError::new_err("invalid square value"));
-        }
-        Ok(Self { inner: sq })
+        Self::try_from_square(Square::new(value.unwrap_or(Square::NONE.raw())))
     }
 
     #[classattr]
@@ -419,7 +418,7 @@ impl PySquare {
 
     #[allow(clippy::wrong_self_convention)]
     fn to_usi(&self) -> String {
-        self.inner.to_string()
+        self.inner.to_usi()
     }
 
     fn is_valid(&self) -> bool {
@@ -462,11 +461,11 @@ impl PySquare {
     }
 
     fn __repr__(&self) -> String {
-        format!("Square({})", self.inner)
+        format!("Square({})", self.to_usi())
     }
 
     fn __str__(&self) -> String {
-        self.inner.to_string()
+        self.to_usi()
     }
 
     fn __richcmp__(&self, other: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<bool> {
@@ -480,6 +479,32 @@ impl PySquare {
             },
         };
         compare_bool(op, self.inner.raw() == other_value)
+    }
+}
+
+// PyO3 は classattr を一度だけ生成するため、可変な値は参照時に複製する。
+#[pyclass(name = "_MutableConstant")]
+struct PyMutableConstant {
+    value: ConstantValue,
+}
+
+enum ConstantValue {
+    Board(Bitboard),
+    Hand(Hand),
+}
+
+#[pymethods]
+impl PyMutableConstant {
+    fn __get__(
+        &self,
+        py: Python<'_>,
+        _instance: &Bound<'_, PyAny>,
+        _owner: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        match self.value {
+            ConstantValue::Board(inner) => Ok(Py::new(py, PyBitboard { inner })?.into_any()),
+            ConstantValue::Hand(inner) => Ok(Py::new(py, PyHand { inner })?.into_any()),
+        }
     }
 }
 
@@ -498,13 +523,13 @@ impl PyBitboard {
     }
 
     #[classattr]
-    fn EMPTY(py: Python<'_>) -> PyResult<Py<PyBitboard>> {
-        Py::new(py, PyBitboard { inner: Bitboard::EMPTY })
+    fn EMPTY() -> PyMutableConstant {
+        PyMutableConstant { value: ConstantValue::Board(Bitboard::EMPTY) }
     }
 
     #[classattr]
-    fn ALL(py: Python<'_>) -> PyResult<Py<PyBitboard>> {
-        Py::new(py, PyBitboard { inner: Bitboard::ALL })
+    fn ALL() -> PyMutableConstant {
+        PyMutableConstant { value: ConstantValue::Board(Bitboard::ALL) }
     }
 
     #[classmethod]
@@ -513,8 +538,9 @@ impl PyBitboard {
     }
 
     #[classmethod]
-    fn from_square(_cls: &Bound<'_, PyType>, square: &PySquare) -> Self {
-        Self { inner: Bitboard::from_square(square.inner) }
+    fn from_square(_cls: &Bound<'_, PyType>, square: &PySquare) -> PyResult<Self> {
+        super::ensure_on_board_square(square.inner)?;
+        Ok(Self { inner: Bitboard::from_square(square.inner) })
     }
 
     #[getter]
@@ -536,16 +562,21 @@ impl PyBitboard {
         self.inner.count()
     }
 
-    fn set(&mut self, square: &PySquare) {
-        self.inner.set(square.inner)
+    fn set(&mut self, square: &PySquare) -> PyResult<()> {
+        super::ensure_on_board_square(square.inner)?;
+        self.inner.set(square.inner);
+        Ok(())
     }
 
-    fn clear(&mut self, square: &PySquare) {
-        self.inner.clear(square.inner)
+    fn clear(&mut self, square: &PySquare) -> PyResult<()> {
+        super::ensure_on_board_square(square.inner)?;
+        self.inner.clear(square.inner);
+        Ok(())
     }
 
-    fn test(&self, square: &PySquare) -> bool {
-        self.inner.test(square.inner)
+    fn test(&self, square: &PySquare) -> PyResult<bool> {
+        super::ensure_on_board_square(square.inner)?;
+        Ok(self.inner.test(square.inner))
     }
 
     fn flip_side(&self) -> Self {
@@ -589,8 +620,8 @@ impl PyHand {
     }
 
     #[classattr]
-    fn ZERO(py: Python<'_>) -> PyResult<Py<PyHand>> {
-        Py::new(py, PyHand { inner: Hand::ZERO })
+    fn ZERO() -> PyMutableConstant {
+        PyMutableConstant { value: ConstantValue::Hand(Hand::ZERO) }
     }
 
     fn count(&self, piece_type: &PyPieceType) -> PyResult<u32> {
@@ -598,17 +629,23 @@ impl PyHand {
         Ok(self.inner.count(hp))
     }
 
+    #[pyo3(signature = (piece_type, amount=Some(1)), text_signature = "($self, piece_type, amount=1)")]
     fn add(&mut self, piece_type: &PyPieceType, amount: Option<u32>) -> PyResult<()> {
         let hp = piece_type_to_hand_piece(piece_type.inner)?;
-        let amount = amount.unwrap_or(1);
-        self.inner.add(hp, amount);
+        self.inner = self
+            .inner
+            .checked_add(hp, amount.unwrap_or(1))
+            .ok_or_else(|| PyValueError::new_err("hand count overflow"))?;
         Ok(())
     }
 
+    #[pyo3(signature = (piece_type, amount=Some(1)), text_signature = "($self, piece_type, amount=1)")]
     fn sub(&mut self, piece_type: &PyPieceType, amount: Option<u32>) -> PyResult<()> {
         let hp = piece_type_to_hand_piece(piece_type.inner)?;
-        let amount = amount.unwrap_or(1);
-        self.inner.sub(hp, amount);
+        self.inner = self
+            .inner
+            .checked_sub(hp, amount.unwrap_or(1))
+            .ok_or_else(|| PyValueError::new_err("hand count underflow"))?;
         Ok(())
     }
 
@@ -827,6 +864,13 @@ impl PyPiece {
 }
 
 impl PySquare {
+    pub(crate) fn try_from_square(inner: Square) -> PyResult<Self> {
+        if !inner.is_on_board() && !inner.is_none() {
+            return Err(PyValueError::new_err("invalid square value"));
+        }
+        Ok(Self { inner })
+    }
+
     pub(crate) fn from_square(inner: Square) -> Self {
         Self { inner }
     }

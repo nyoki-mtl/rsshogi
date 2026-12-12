@@ -74,7 +74,7 @@ impl Position {
 
         if (raw & Move::MOVE_DROP) != 0 {
             let pt_raw = (raw >> 7) & MASK_7;
-            if !(1..=7).contains(&pt_raw) {
+            if mv.is_promotion() || !(1..=7).contains(&pt_raw) {
                 return MOVE_NONE;
             }
             let piece_type = PieceType::new(pt_raw as i8);
