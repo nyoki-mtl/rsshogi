@@ -35,13 +35,14 @@ from rsshogi.usi import (
 | `MAX_PLY` | `int`（`246`） | 詰みスコア計算の基準となる最大探索手数。 |
 | `VALUE_MATE` | `int`（`32000`） | 0 手詰みに対する内部スコア基準値。 |
 | `VALUE_MATE_IN_MAX_PLY` | `int`（`31754`） | `VALUE_MATE - MAX_PLY`（詰みスコアと判定する閾値）。 |
-| `move_from_usi(usi)` | `(usi: str) -> Move` | USI 指し手文字列を `Move` へ変換する。通常手と `"0000"` に加えて、`"resign"`（`Move.MOVE_RESIGN`）、`"win"`（`Move.MOVE_WIN`）、`"none"`（`Move.MOVE_NONE`）も受理する。 |
+| `move_from_usi(usi)` | `(usi: str) -> Move` | USI 指し手文字列を `Move` へ変換する。通常手とパス手（`"0000"`、`"null"`）に加えて、`"resign"`（`Move.MOVE_RESIGN`）、`"win"`（`Move.MOVE_WIN`）、`"none"`（`Move.MOVE_NONE`）も受理する。 |
 | `parse_score(tokens, index)` | `(tokens: list[str], index: int) -> tuple[UsiScore, UsiBound, int]` | `tokens[index]` の `cp` または `mate` から解析し、スコア、境界、次に読むインデックスを返す。 |
 | `parse_info(line)` | `(line: str) -> UsiInfo` | USI エンジンの `info ...` 出力行を解析する。 |
 | `parse_bestmove(line)` | `(line: str) -> UsiBestMove` | USI エンジンの `bestmove ...` 出力行を解析する。 |
 
 > [!NOTE]
-> `rsshogi.core.Move.from_usi(usi)` は通常の指し手と `"0000"`（パス手）のみを受理し、`"resign"` や `"win"` には `ValueError` を送出する。エンジンの `bestmove` トークンを扱う場合は `rsshogi.usi.move_from_usi(usi)` または `parse_bestmove(line)` を使用する。
+> エンジンの `bestmove` 応答には、投了の `"resign"` や入玉宣言勝ちの `"win"` が含まれることがある。
+> 応答の行全体は `parse_bestmove(line)`、指し手のトークンだけを受け取った場合は `rsshogi.usi.move_from_usi(usi)` で扱う。
 
 ---
 
@@ -155,7 +156,8 @@ UsiGoCommand(
 ```
 
 エンジンへ送信する `go` コマンドを組み立てるイミュータブルなデータクラスである。
-`movetime` は探索時間をミリ秒で指定する。
+`btime` と `wtime` は残り時間、`binc` と `winc` は加算時間、`byoyomi` は秒読み、`movetime` は探索時間を表す。いずれも単位はミリ秒である。
+`to_string()` が作る文字列は、利用側でエンジンに送信する。
 
 | メソッド | 戻り値 | 説明 |
 |---|---|---|
@@ -184,14 +186,15 @@ print(bm.bestmove.to_usi(), bm.ponder.to_usi() if bm.ponder else None)
 
 ## USI `position` 文字列の解析と正規化（`rsshogi.core`）
 
-USI の `position` コマンド文字列（`"position startpos moves 7g7f 3c3d"` や `"sfen ... moves ..."`）を検証し、初期局面、合法手リスト、最終局面に分解する関数群が `rsshogi.core` に用意されている。
+USI の `position` コマンド文字列（`"position startpos moves 7g7f 3c3d"` や `"sfen ... moves ..."`）を検証し、初期局面、手順、最終局面に分解する関数群が `rsshogi.core` に用意されている。
+先頭の `position` は省略でき、`sfen` を付けず SFEN の 4 フィールドから始めることもできる。
 手順中に非合法手や不正なトークンがある場合、または着手で手数の上限を超える場合には `ValueError` を送出する。
 
 | 関数 / クラス | シグネチャ | 説明 |
 |---|---|---|
 | `parse_usi_position(position)` | `(position: str) -> Board` | 初期局面に手順を適用した `Board` を返す。 |
 | `parse_usi_position_parts(position)` | `(position: str) -> UsiPositionParts` | USI `position` 文字列を解析し、初期局面、手順、最終局面をまとめた `UsiPositionParts` を返す。 |
-| `normalize_usi_position(position)` | `(position: str) -> str` | 手順を適用した最終局面の SFEN を返す。空文字列、または手順を指定しない平手の初期局面では `"startpos"` を返す。 |
+| `normalize_usi_position(position)` | `(position: str) -> str` | 手順を適用した最終局面の SFEN を返す。空文字列、または `moves` トークンのない平手初期局面では `"startpos"` を返す。 |
 
 ### `UsiPositionParts`
 
@@ -203,7 +206,7 @@ USI の `position` コマンド文字列（`"position startpos moves 7g7f 3c3d"`
 | `moves` | `list[Move]` | 合法性を検証済みの 16 ビット `Move` のリスト。 |
 | `move_usi` | `list[str]` | 各指し手の USI 文字列のリスト。 |
 | `final_sfen` | `str` | すべての指し手を適用した後の最終局面の SFEN 文字列。 |
-| `to_dict()` | `dict[str, Any]` | `initial_sfen`、`moves`、`move_usi`、`final_sfen` の 4 キーを持つ辞書を返す。 |
+| `to_dict()` | `dict[str, object]` | `initial_sfen`、`moves`、`move_usi`、`final_sfen` の 4 キーを持つ辞書を返す。 |
 
 ```python
 from rsshogi.core import normalize_usi_position, parse_usi_position_parts

@@ -129,4 +129,4 @@ YBB の手数は各行の `ybb.ply` として数える。
 Python には今回の Native 変換 API を追加しない。
 既存の `NativeBookBuilder` には、上記の `FileExistsError` への例外型変更が適用される。
 棋譜出力では、表現できない勝者や終局理由の組み合わせを `ValueError` で拒否する修正を含む。
-各形式の制約は [KIF](../reference/formats/kif.md)、[KI2](../reference/formats/ki2.md)、[CSA](../reference/formats/csa.md)、[JKF](../reference/formats/jkf.md) を参照。
+各形式の制約は [KIF](../book/src/reference/formats/kif.md)、[KI2](../book/src/reference/formats/ki2.md)、[CSA](../book/src/reference/formats/csa.md)、[JKF](../book/src/reference/formats/jkf.md) を参照。

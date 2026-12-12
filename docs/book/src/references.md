@@ -1,15 +1,13 @@
 # 参考資料
 
-`rsshogi` が互換性の基準として参照している外部実装、フォーマット仕様書、および将棋プログラミングの技術資料をまとめる。
+`rsshogi` が参照する外部の実装や仕様書です。
+ライブラリが扱うデータ形式と変換時の制約は [フォーマット総覧](reference/formats/index.md)を参照してください。
 
 ## 参照実装と関連プロジェクト
 
-- **YaneuraOu（やねうら王）**：<https://github.com/yaneurao/YaneuraOu>
-  `rsshogi` が `Move`（16-bit）のビット配置、`PackedSfen`、`DB2016` / `YBB` 定跡、PACK 形式などの互換対象として参照する USI 将棋エンジン。
-- **Stockfish**：<https://github.com/official-stockfish/Stockfish>
-  `StateInfo` による差分状態管理やビットボード演算など、探索エンジン基盤の設計における参考実装。
-- **Chess Programming Wiki**：<https://www.chessprogramming.org/>
-  ビットボード、Zobrist ハッシング、段階的指し手生成などのアルゴリズム解説。
+- USI 将棋エンジン。指し手のビット配置、PackedSfen、DB2016、YBB、PACK の互換性を調べるときに参照します。 [やねうら王](https://github.com/yaneurao/YaneuraOu)
+- チェスエンジン。`StateInfo` を用いた局面の差分管理とビットボード演算の参考実装です。 [Stockfish](https://github.com/official-stockfish/Stockfish)
+- ビットボード、Zobrist ハッシュ、段階的な手生成などの解説です。 [Chess Programming Wiki](https://www.chessprogramming.org/)
 
 ## やねうら王開発ブログ（技術記事）
 
@@ -20,7 +18,7 @@
 
 ## 棋譜とプロトコルの仕様書
 
-- **CSA 標準棋譜ファイル形式（V2.2）**：<https://www.computer-shogi.org/protocol/record_v22.html>
-- **JSON Kifu Format（JKF）**：<https://github.com/na2hiro/Kifu-for-JS>
-- **将棋の各種フォーマットについて（Qiita）**：<https://qiita.com/sunfish-shogi/items/964e139ef3bfd8f738d4>
-- **コンピュータ将棋協会（CSA）**：<https://www.computer-shogi.org/>
+- [CSA 標準棋譜ファイル形式 V2.2](https://www.computer-shogi.org/protocol/record_v22.html)
+- [JSON Kifu Format（JKF）](https://github.com/na2hiro/Kifu-for-JS)
+- [将棋の各種フォーマットについて](https://qiita.com/sunfish-shogi/items/964e139ef3bfd8f738d4)
+- [コンピュータ将棋協会（CSA）](https://www.computer-shogi.org/)

@@ -5,6 +5,9 @@
 1. **DB2016（`.db`）**：`#YANEURAOU-DB2016 1.00` ヘッダを持つ標準テキスト定跡フォーマット。`YaneuraOuBook` による読み取り、`YaneuraOuDb2016Writer` による逐次出力、`BookDatabase` からの書き出しに対応する。
 2. **YBB（`.ybb`）**：`YANE-BINBOOK-V1\0` マジックを持つ固定長インデックス付きバイナリ定跡フォーマット。`YbbBook` による検索と全件走査、`YbbWriter` と `BookDatabase` による書き出しに対応する。
 
+元ファイルの一部を編集する場合は、[DB2016 の差分保存](#既存-db2016-の差分保存)または [YBB の差分保存](#既存-ybb-の差分保存)を使う。
+ファイルの特徴や変換先は [定跡アーキテクチャ](book-architecture.md) を参照。
+
 ## 1. DB2016 テキストフォーマット（`.db`）
 
 DB2016 は、1 局面ごとに `sfen` 行を置き、その直後に候補手行を並べる UTF-8 テキスト形式である。
@@ -20,7 +23,7 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2
 
 ### ヘッダとコメント行
 
-- **ヘッダ行**：1 行目に `#YANEURAOU-DB2016 1.00` を記述する（省略されたファイルも読み取り可能）。UTF-8 BOM、LF、CRLF のいずれの改行コードも受理する。
+- **ヘッダ行**：1 行目に `#YANEURAOU-DB2016 1.00` を記述する。ヘッダーのないファイルや UTF-8 BOM 付きのファイルも読み込める。改行は LF と CRLF に対応する。
 - **独立コメント行**：`#` または `//` で始まる行はコメント行として扱われる。`sfen` 行の直後（最初の候補手行より前）にあるコメント行は局面コメント（`YaneuraOuBookEntry::comment`）に格納され、候補手行の直後にあるコメント行はその候補手のコメント（`YaneuraOuBookMove::comment`）に格納される。
 
 ### 局面行（`sfen` 行）と手数正規化
@@ -63,6 +66,7 @@ move ponder score depth count [# インラインコメント]
 | `ScanOnly` | 診断用に先頭のみ検査し、検索は常に線形走査とする。 | 二分探索を使わず、ファイル先頭から線形走査を行う。 |
 
 未ソートのファイルを検索する場合は `lookup_sfen_by_scan()` を呼び出すことで、アクセスモードに関わらず線形走査で検索できる。
+`ScanOnly` 以外では、未整列と診断されたファイルに対する通常の検索は `BookError::Unsupported` を返す。
 また、全エントリを先頭からストリーミング処理する場合は `iter_entries()` を使用する。
 
 ### `BookDatabase` からの DB2016 書き出し
@@ -322,11 +326,12 @@ from rsshogi.core import Board
 
 book = YaneuraOuBook.open("user_book1.db")
 diag = book.diagnostics()
-if diag.kind == "sorted" and not diag.complete:
-    book.validate_full()
-
 board = Board()
-entry = book.lookup_position(board)
+if diag.kind == "sorted" and diag.complete:
+    entry = book.lookup_position(board)
+else:
+    # 未検査の範囲がある場合も、線形走査なら検索できる。
+    entry = book.lookup_sfen_by_scan(board.to_sfen())
 if entry is not None:
     for m in entry.moves:
         print(m.mv.to_usi(), m.ponder.to_usi(), m.score, m.depth, m.count)
@@ -460,6 +465,6 @@ DB2016 の総数は `None` となる。
 
 ## 関連項目
 
-- [定跡 3 層アーキテクチャ](book-architecture.md)
+- [定跡アーキテクチャ](book-architecture.md)
 - [NativeBook バイナリフォーマット仕様](book.md)
 - [ShogiHome SBK フォーマット仕様](sbk.md)

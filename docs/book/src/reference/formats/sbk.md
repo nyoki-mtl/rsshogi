@@ -1,11 +1,11 @@
 # ShogiHome SBK フォーマット仕様
 
-SBK（拡張子 `.sbk`）は、ShogiGUI 由来の定跡バイナリフォーマットであり、ShogiHome（v1.28.0 以降）や変換ツール BookConv で広く利用されている。
-Protocol Buffers（Protobuf）をベースとし、局面（state）を頂点、定跡手（move）の遷移先 `nextStateId` を有向辺とする状態グラフ構造を持つ。
+SBK（拡張子 `.sbk`）は、ShogiHome などで使われる Protobuf 形式の定跡ファイルである。
+局面を state として保持し、候補手から子局面へのリンクを `nextStateId` で表す。
 
-`rsshogi` は読み取り専用リーダ `SbkBook`（Rust および Python）と、編集 IR である `BookDatabase` からの全体書き出し API（Rust）を提供する。
-1.7.1 では、既存 reader と変更局面だけの `BookDatabasePatch` から逐次出力する Rust API も追加する。
-IR からの再生成と既存ファイルの差分保存は、ID とリンク、未知フィールドの扱いが異なる。
+Rust と Python では `SbkBook` で局面を検索できる。
+Rust で書き出す場合は、[`BookDatabase` から再生成する方法](#3-bookdatabase-からの-sbk-書き出し)と、[`BookDatabasePatch` で既存ファイルに変更を反映する方法](#5-既存-sbk-の差分保存)がある。
+リンクや未知フィールドを保持する必要があれば、差分保存の契約を確認する。
 
 ## 1. Protobuf ワイヤースキーマ
 
@@ -76,8 +76,8 @@ SBK ファイル内の `SBookState` は必ずしも特定の順序で並んで�
 | メソッド | 引数の意味 | 動作 |
 | :--- | :--- | :--- |
 | `lookup_state_id(state_id: i32)` | `SBookState.id`（論理 ID） | オープン時に構築した `state_id -> state_index` マップを引いて該当 state をデコードする。負の値や未登録 ID には `Ok(None)` を返す。 |
-| `lookup_state_index(state_index: usize)` | `SBook.state` の配列添字（物理インデックス） | `state_index` 番目の state ペイロードを直接デコードする。範囲外には `Ok(None)` を返す。 |
-| `child_entry(&parent, move_index)` | 親 `SbkEntry` と候補手添字 | `parent.moves()[move_index].next_state_id()` を取得し、内部で `lookup_state_id` を呼んで遷移先の子 `SbkEntry` を返す。終端手（`-1` または `None`）の場合は `Ok(None)` を返す。 |
+| `lookup_state_index(state_index: usize)` | `SBook.state` の配列添字（物理インデックス） | 指定の state をデコードする。範囲外または未解決なら `Ok(None)` を返す。 |
+| `child_entry(&parent, move_index)` | 親 `SbkEntry` と候補手の添字 | 候補手の遷移先を `lookup_state_id` で引く。添字が範囲外の場合や、遷移先を引けない場合は `Ok(None)` を返す。 |
 
 ## 3. `BookDatabase` からの SBK 書き出し
 
@@ -186,6 +186,6 @@ open 時に未訪問の子への着手で手数がこの範囲を超える場合
 
 ## 関連項目
 
-- [定跡 3 層アーキテクチャ](book-architecture.md)
+- [定跡アーキテクチャ](book-architecture.md)
 - [YaneuraOu 定跡フォーマット仕様（DB2016 / YBB）](yaneuraou.md)
 - [NativeBook バイナリフォーマット仕様](book.md)

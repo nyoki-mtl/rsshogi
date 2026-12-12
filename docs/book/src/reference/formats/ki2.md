@@ -1,10 +1,12 @@
 # KI2 フォーマット仕様
 
-KI2（柿木形式 2）は、KIF フォーマットから手数番号、移動元座標、および消費時間を省き、新聞の観戦記や棋書に近い表記で指し手を記述するテキスト棋譜フォーマットである。
+KI2（柿木形式 2）は、新聞の観戦記や棋書に近い表記で指し手を記録するテキスト棋譜形式である。
+同じマスへ動ける駒が複数ある場合は、`右` や `引` などを添えて区別する。
 
 ## KIF との主な違い
 
 KI2 はヘッダや初期局面（BOD 盤面図）の仕様を KIF と共有するが、手順セクションの記述規則に以下の違いがある。
+Python の `Record.from_ki2_file` と `write_ki2` は既定で Shift_JIS を使う。UTF-8 のファイルには `encoding="utf-8"` を指定する。
 
 | 項目 | KIF | KI2 |
 | :--- | :--- | :--- |
@@ -31,7 +33,7 @@ KI2 では移動元座標を書かないため、同じ移動先に同種の駒�
 まで5手で先手の勝ち
 ```
 
-KI2 のパーサとエクスポータはいずれも内部で `Board` を進めながら合法手を列挙し、各指し手の曖昧性解消を動的に行う。
+読み書きのどちらでも、各手を指す直前の局面から候補となる合法手を調べる。
 
 ## 2. コメントと評価値（`**評価値=`）の扱い
 
@@ -46,7 +48,7 @@ KI2 のパーサとエクスポータはいずれも内部で `Board` を進め�
 KI2 における `**評価値=` 行の扱いは KIF とは異なる。
 
 - **入力（パース）時**：`**評価値=...` 行は `EngineInfo.eval` へ変換されず、先頭の `*` を除いた通常の指し手コメント（`評価値=...`）として直前の指し手の `comment` に格納される。
-- **出力（エクスポート）時**：指し手の `RecordAnnotation` に `EngineInfo.eval` が設定されている場合、エクスポータは符号反転を行わず、`EngineInfo.eval` の生の整数値（手番視点）をそのまま `**評価値=<raw i32>` 行として出力する。
+- **出力時**：指し手に `EngineInfo.eval` があれば、その整数値を符号反転せず `**評価値=<整数>` として出力する。
 
 ## 3. 終局要約行と欠落時の挙動
 
@@ -125,12 +127,12 @@ print(mv.to_ki2(board))  # "▲７六歩"
 
 ### Rust
 
-Rust では、KI2 のパースおよびエクスポート関数は `rsshogi::records::formats::kif` モジュールで提供され、`rsshogi::records` および `rsshogi::records::formats` の直下にも再エクスポートされている（`ki2` という名前のサブモジュールは存在しない）。
+Rust では `rsshogi::records::formats::kif` で KI2 の入出力関数を提供する。
 
 ```rust
 use rsshogi::records::formats::{
     common::{ExportOptions, TextEncoding},
-    kif::{export_ki2, export_ki2_bytes_with_options, parse_ki2_bytes, parse_ki2_str},
+    kif::{export_ki2, export_ki2_bytes_with_options, parse_ki2_str},
 };
 
 let record = parse_ki2_str(ki2_str)?;

@@ -11,7 +11,8 @@ from rsshogi.numpy import (
 )
 ```
 
-このモジュールをインポートするには環境に `numpy` がインストールされている必要がある。
+構造化 `dtype` を使うには `numpy` をインストールする。
+[`Board` のバイト列 API](board.md#バイナリシリアライズと-apery-互換変換)は NumPy なしでも使える。
 
 ```console
 python -m pip install rsshogi numpy
@@ -24,7 +25,7 @@ python -m pip install rsshogi numpy
 | `dtype` 定数 | 1 要素のバイト数 | 対応する `Board` / `Record` メソッド | 用途 |
 |---|---:|---|---|
 | `PackedSfen` | 32 バイト | `Board.to_packed_sfen()` / `Board.set_packed_sfen()` | 圧縮された局面データの格納。 |
-| `PackedSfenValue` | 40 バイト | `Board.to_psv()` / `Record.to_psv()` | やねうら王形式の教師データ（PSV）の読み書き。 |
+| `PackedSfenValue` | 40 バイト | `Board.to_psv()` / `Record.to_psv()` | PSV のバイト配置を持つ教師データ。 |
 | `HuffmanCodedPos` | 32 バイト | `Board.to_hcp()` / `Board.set_hcp()` | Apery / `cshogi` 互換のハフマン符号化局面の格納。 |
 | `HuffmanCodedPosAndEval` | 38 バイト | `Board.to_hcpe()` | Apery / `cshogi` 互換の教師データ（HCPE）の読み書き。 |
 
@@ -41,9 +42,12 @@ python -m pip install rsshogi numpy
 | `sfen` | `uint8[32]` | `0..32` | 32 バイトの圧縮局面データ。 |
 | `score` | `int16` | `32..34` | 手番側視点の評価値（センチポーン）。 |
 | `move` | `uint16` | `34..36` | 16 ビットの指し手値（`Move.value`）。 |
-| `game_ply` | `uint16` | `36..38` | 初期局面からの手数。 |
+| `game_ply` | `uint16` | `36..38` | 局面の SFEN 末尾に対応する手数。 |
 | `game_result` | `int8` | `38..39` | 対局結果コード（`GameResult.value`）。 |
 | `padding` | `uint8` | `39..40` | アライメント用パディング（`0`）。 |
+
+Python の出力には rsshogi の対局結果コードが入る。
+やねうら王と受け渡す場合の変換方法は [Python API が出力する勝敗コード](../reference/formats/training-binaries.md#python-api-が出力する勝敗コード)を参照。
 
 ### `HuffmanCodedPos`
 
@@ -67,7 +71,7 @@ python -m pip install rsshogi numpy
 
 ### `Board` から構造化 `ndarray` へのインプレース書き込み
 
-`Board.to_packed_sfen()`、`to_psv()`、`to_hcp()`、`to_hcpe()` の `out` 引数には、要素数 1 の構造化 `ndarray`（shape `(1,)`）だけでなく、配列の 0 次元スライス（`arr[i]`）を直接渡すことができる。
+`Board.to_packed_sfen()`、`to_psv()`、`to_hcp()`、`to_hcpe()` の `out` 引数には、要素数 1 の構造化 `ndarray`（shape `(1,)`）だけでなく、構造化スカラー（`arr[i]`）を直接渡すことができる。
 同様に、`set_packed_sfen()` と `set_hcp()` にも `arr[i]` や `arr[i]["sfen"]`、`arr[i]["hcp"]` を直接渡せる。
 
 ```python
@@ -127,8 +131,10 @@ psv_array.tofile("train.psv")
 loaded_psv = np.fromfile("train.psv", dtype=PackedSfenValue)
 board = Board()
 board.set_packed_sfen(loaded_psv[0])
+# set_packed_sfen() は局面を復元し、手数は 1 になる
+ply = int(loaded_psv[0]["game_ply"])
 mv = Move(int(loaded_psv[0]["move"]))
-print(board.to_sfen(), mv.to_usi(), int(loaded_psv[0]["score"]))
+print(board.to_sfen(include_ply=False), ply, mv.to_usi(), int(loaded_psv[0]["score"]))
 
 # 3. HCPE 要素から盤面と AperyMove を復元する
 hcpe_array = np.zeros(1, dtype=HuffmanCodedPosAndEval)

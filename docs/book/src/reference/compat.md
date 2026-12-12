@@ -1,6 +1,6 @@
 # cshogi との API 対応表
 
-`rsshogi` と `cshogi` の機能対応、指し手ビットレイアウトの違い、および移行時に注意すべき API 差分をまとめる。
+`rsshogi` と `cshogi` の主な操作と、両ライブラリで指し手や学習データを交換するときに必要な変換を示す。
 
 ## 1. 機能カテゴリ別の対応一覧
 
@@ -19,9 +19,9 @@
 
 ## 2. 16-bit 指し手（`Move` vs `AperyMove`）のビットレイアウトの違い
 
-`cshogi` から `rsshogi` へ移行する際、最も重要な違いは **16-bit 指し手の内部ビット表現** である。
+通常の盤上移動では共通のビット配置を使うが、成りと駒打ちの符号化が異なる。
 
-- **`rsshogi.Move`（YaneuraOu `Move16` 互換）**：ビット 14 が駒打ちフラグ、ビット 15 が成りフラグである。`NativeBook`、`PackedSfenValue`（PSV）、`sbinpack`、`sazpack`、`YbbBook` はすべてこの表現を使用する。
+- **`rsshogi.Move`（YaneuraOu `Move16` 互換）**：ビット 14 が駒打ちフラグ、ビット 15 が成りフラグである。Native Book、PSV、SAZPACK、YBB の指し手に使う。SBINPACK では先頭局面の指し手だけがこの表現で、手順は合法手の添字で符号化する。
 - **`rsshogi.AperyMove`（Apery / `cshogi.move16` 互換）**：移動元フィールド `from` に `81..=87` を格納して駒打ちを表し、ビット 14 が成りフラグである。`HuffmanCodedPosAndEval`（HCPE）および `PACK` 形式はこの表現を使用する。
 
 | ビット領域 | `rsshogi.Move`（YaneuraOu 方式） | `rsshogi.AperyMove`（Apery / cshogi 方式） |
@@ -58,7 +58,7 @@
 | 1 手進める（USI） | `board.push_usi("7g7f")` | `board.push_usi("7g7f")` | 適用した手を `Move32` として返す。 |
 | 1 手戻す | `board.pop()` | `board.pop()` | 取り消した手を `Move32`（履歴が空なら `None`）で返す。 |
 | 直前の手を取得 | `board.history[-1]` | `board.last_move()` | 直前の手を `Move32`（履歴が空なら `None`）で返す。 |
-| Zobrist ハッシュ | `board.key()` | `board.zobrist_hash()` | 64-bit 整数を返す。 |
+| Zobrist ハッシュ | `board.zobrist_hash()` | `board.zobrist_hash()` | それぞれの実装で使う局面ハッシュを返す。 |
 | 入玉宣言勝ち判定 | `board.is_nyugyoku()` | `board.can_declare_win()` | 宣言勝ち条件を満たすかを真偽値で返す。 |
 | 局面特徴量スナップショット | （個別配列操作） | `board.to_position_state()` | 盤面、持ち駒、王手情報等をまとめた `PositionState` を返す。 |
 
@@ -67,9 +67,12 @@
 | 操作内容 | `cshogi` | `rsshogi` | 備考 |
 | :--- | :--- | :--- | :--- |
 | 32B HCP 出力 | `board.to_hcp(df)` | `board.to_hcp(out=None)` | `out=None` で `bytes` を返し、NumPy 配列指定時はインプレース書き込み。 |
-| 38B HCPE 出力 | （手動構築） | `board.to_hcpe(best_move, score, game_result, out=None)` | `best_move` には `Move`, `AperyMove`, `str`, `int` を指定可能。 |
-| 32B PackedSfen 出力 | （非対応） | `board.to_packed_sfen(out=None)` | YaneuraOu 互換の 32 バイト局面圧縮。 |
-| 40B PSV 出力 | （非対応） | `board.to_psv(score, move, game_ply=None, game_result=0, out=None)` | YaneuraOu 互換の 40 バイト教師データ出力。 |
+| 38B HCPE 出力 | （手動構築） | `board.to_hcpe(best_move, score, game_result, out=None)` | 整数の `best_move` は Apery 形式。 |
+| 32B PackedSfen 出力 | `board.to_psfen(df)` | `board.to_packed_sfen(out=None)` | やねうら王互換の 32 バイト局面圧縮。 |
+| 40B PSV レコード出力 | （手動構築） | `board.to_psv(mv=None, score=0, game_result=None, game_ply=None, out=None)` | 勝敗フィールドには rsshogi の `GameResult` の値を格納する。 |
+
+PSV の勝敗コードは利用先に合わせて確認する。詳細は [学習用バイナリ仕様](formats/training-binaries.md#3-packedsfen-32b-と-packedsfenvalue-40b) を参照。
+比較対象の API は [cshogi の公式リファレンス](https://tadaoyamaoka.github.io/cshogi/) を参照。
 
 ### CSA 表記（`Move32.to_csa()`）と KI2 表記（`Move.to_ki2(board)`）の違い
 
@@ -100,7 +103,7 @@ dlshogi / cshogi 系で使われる 27 方向 × 81 マス（計 2187 クラス�
 | :--- | :--- | :--- | :--- |
 | `rsshogi.policy.move_label(mv, turn)` | `Move` / `Move32` / `str` / `int`, `Color` | `int` (`0..2187`) | `direction * 81 + to_sq`（後手番は盤面を 180 度回転して先手視点化）。 |
 | `rsshogi.policy.compact_move_label(mv, turn)` | `Move` / `Move32` / `str` / `int`, `Color` | `int` (`0..1496`) | 構造的に有効な 1496 手種への圧縮ラベル。 |
-| `rsshogi.policy.move_label_to_compact(label)` | `int` (`0..2187`) | `int` (`0..1496`) | 2187 クラスから 1496 クラスへの変換。 |
+| `rsshogi.policy.move_label_to_compact(label)` | `int`（`0..2187`） | `int`（`0..1496`）または `None` | 到達不能なラベルには `None` を返す。 |
 | `rsshogi.policy.compact_move_label_to_move_label(compact)` | `int` (`0..1496`) | `int` (`0..2187`) | 1496 クラスから 2187 クラスへの逆変換。 |
 
 ## 関連項目

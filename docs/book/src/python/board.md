@@ -1,7 +1,7 @@
 # 盤面管理（`Board` / `PositionState`）
 
 `rsshogi.core.Board` は将棋の盤面状態、指し手の適用と取り消し、合法手生成、対局状態の判定を担う中核クラスである。
-また、盤面の個別マスや持ち駒を直接編集する用途向けに、構造化データクラス `PositionState` と妥当性検証クラス `ValidationReport`、`ValidationIssue` を提供する。
+また、盤面の駒配置や持ち駒を直接編集するには `PositionState` を使う。検証結果は `ValidationReport` と `ValidationIssue` で取得できる。
 
 ```python
 from rsshogi.core import (
@@ -21,10 +21,11 @@ from rsshogi.core import (
 | `ValidationReport` | `validate_all()` が返す妥当性検証結果の集計オブジェクト。 |
 | `ValidationIssue` | 局面の妥当性検証で検出された個別の問題項目。 |
 
-`Board` および `PositionState` のメソッドは以下の例外ポリシーに従う。
+`Board` および `PositionState` のメソッドは入力と操作に応じて、次の例外や戻り値を使う。
 
 - **型エラー（`TypeError`）**：引数の型がシグネチャと一致しない場合に送出する。
-- **値エラー（`ValueError`）**：不正な SFEN 文字列、非合法手、表現範囲外の数値、盤面上で解決できない指し手などを渡した場合に送出する。
+- **値エラー（`ValueError`）**：不正な SFEN 文字列、非合法手、盤面上で解決できない指し手などを渡した場合に送出する。
+- **整数型の範囲外（`OverflowError`）**：`u8` などの整数型に収まらない引数を渡すと送出する。変換後の値に API 固有の制約がある場合は `ValueError` となる。
 - **未存在の表現（`None`）**：`last_move()` や `pop()` で着手履歴が空の場合、または `solve_mate_in_one()` で 1 手詰めが存在しない場合は例外を送出せず `None` を返す。
 
 ## メソッドとプロパティの早見表
@@ -60,7 +61,7 @@ Board(sfen: str | None = None) -> Board
 | `reset()` | なし | `None` | 盤面を平手初期局面に戻し、着手履歴をクリアする。 |
 | `to_sfen(include_ply=True)` | `include_ply: bool = True` | `str` | 現在局面を SFEN 文字列として返す。`include_ply=False` の場合は末尾の手数を省略する。 |
 | `to_sfen_flipped()` | なし | `str` | 現在局面を先後反転（盤面を 180 度回転し、駒色と手番を反転）した SFEN 文字列として返す。盤面自体は変更しない。 |
-| `set_sfen(sfen)` | `sfen: str` | `None` | 指定した SFEN 文字列で盤面を上書きする。不正な SFEN は `ValueError` を送出する。 |
+| `set_sfen(sfen)` | `sfen: str` | `None` | 指定した SFEN 文字列で盤面を置き換え、着手履歴を消去する。不正な SFEN は `ValueError` を送出する。 |
 | `set_usi_position(position)` | `position: str` | `None` | USI の `position` コマンド文字列から初期局面と手順を読み込んで適用する。 |
 | `to_position_state()` | なし | `PositionState` | 現在局面を編集可能な `PositionState` として書き出す。 |
 | `set_position_state(state)` | `state: PositionState` | `None` | `PositionState` から盤面を再構築する。 |
@@ -122,16 +123,17 @@ NumPy の構造化配列との連携手順は [NumPy 連携](numpy.md) を参照
 ### 出力先バッファ `out` と入力引数の仕様
 
 - **`out` バッファの受け入れ型**：
-  - `to_packed_sfen` / `to_hcp`：書き込み可能な長さ 32 の `bytearray` や `uint8` 1 次元 `ndarray`、または要素数 1 の `PackedSfen` / `HuffmanCodedPos` 構造化 `ndarray`（shape `(1,)` または 0 次元スライス `arr[i]`）。
-  - `to_psv`：書き込み可能な長さ 40 の `bytearray` や `uint8` 1 次元 `ndarray`、または `PackedSfenValue` 構造化 `ndarray`（shape `(1,)` または 0 次元スライス `arr[i]`）。
-  - `to_hcpe`：書き込み可能な長さ 38 の `bytearray` や `uint8` 1 次元 `ndarray`、または `HuffmanCodedPosAndEval` 構造化 `ndarray`（shape `(1,)` または 0 次元スライス `arr[i]`）。
+  - `to_packed_sfen` / `to_hcp`：書き込み可能な長さ 32 の `bytearray` や `uint8` 1 次元 `ndarray`、または要素数 1 の `PackedSfen` / `HuffmanCodedPos` 構造化 `ndarray`（shape `(1,)` または 構造化スカラー `arr[i]`）。
+  - `to_psv`：書き込み可能な長さ 40 の `bytearray` や `uint8` 1 次元 `ndarray`、または `PackedSfenValue` 構造化 `ndarray`（shape `(1,)` または 構造化スカラー `arr[i]`）。
+  - `to_hcpe`：書き込み可能な長さ 38 の `bytearray` や `uint8` 1 次元 `ndarray`、または `HuffmanCodedPosAndEval` 構造化 `ndarray`（shape `(1,)` または 構造化スカラー `arr[i]`）。
 - **`set_packed_sfen` / `set_hcp` の入力型**：
-  - 長さ 32 の `bytes`、`bytearray`、`Sequence[int]`、`uint8` 1 次元 `ndarray`、または要素数 1 の構造化 `ndarray`（shape `(1,)` または 0 次元スライス `arr[i]`）を受理する。
+  - 長さ 32 の `bytes`、`bytearray`、`Sequence[int]`、`uint8` 1 次元 `ndarray`、または要素数 1 の構造化 `ndarray`（shape `(1,)` または 構造化スカラー `arr[i]`）を受理する。
 - **`to_psv` の引数**：
-  - `mv`：`Move`、`Move32`、`int`（`0..=65535`）、USI 文字列、または `None`（省略時は `Move.NONE`）。
+  - `mv`：`Move`、`Move32`、`int`（`0..=65535`）、USI 文字列、または `None`（省略時は `Move.MOVE_NONE`）。
   - `score`：`int`（`int16` 範囲のセンチポーン評価値、既定値 `0`）。
   - `game_result`：`GameResult`、`int`、結果名文字列、または `None`（省略時は `GameResult.INVALID`）。
   - `game_ply`：`int | None`（`uint16` 範囲の手数、省略時は `board.game_ply`）。
+  - やねうら王へ渡す場合は、局面の手番と対局結果から勝敗欄を変換する。[Python API が出力する勝敗コード](../reference/formats/training-binaries.md#python-api-が出力する勝敗コード)を参照。
 - **`to_hcpe` の引数**：
   - `best_move`：`AperyMove`、`AperyMove32`、`Move`、`Move32`、`int`（`0..=65535` の `AperyMove` 値）、USI 文字列、または `None`（省略時は `AperyMove(0)`）。渡された指し手は盤面参照なしで 16 ビットの `AperyMove` に直接変換される。
   - `score`：`int`（`int16` 範囲のセンチポーン評価値、既定値 `0`）。
@@ -148,7 +150,7 @@ from rsshogi.record import GameResult
 
 board = Board()
 
-# PSV 配列への直接書き込み（0 次元スライスへの書き込みにも対応）
+# PSV 配列への直接書き込み（構造化配列の 1 要素にも書き込める）
 psv_arr = np.zeros(2, dtype=PackedSfenValue)
 board.to_psv(mv="7g7f", score=50, game_result=GameResult.BLACK_WIN, out=psv_arr[0])
 
@@ -172,7 +174,7 @@ board.to_hcpe(best_move="7g7f", score=50, game_result="BLACK_WIN", out=hcpe_arr)
 | `push_move(mv)` | `mv: Move` | `Move32` | `Move` を適用し、駒情報が付与された完全な `Move32` を返す。 |
 | `push_move32(mv)` | `mv: Move32` | `Move32` | `Move32` を適用し、適用された完全な `Move32` を返す。 |
 | `push_usi(usi)` | `usi: str` | `Move32` | USI 文字列で手を進め、適用された完全な `Move32` を返す。 |
-| `push_usi_with_delta(usi)` | `usi: str` | `dict[str, Any]` | USI 文字列で手を進め、適用された指し手と盤面更新差分を辞書で返す。 |
+| `push_usi_with_delta(usi)` | `usi: str` | `dict[str, object]` | USI 文字列で手を進め、適用された指し手と盤面更新差分を辞書で返す。 |
 | `undo_move(mv)` | `mv: Move` | `None` | 直前に適用した `Move` を取り消して 1 手戻す。直前の手と一致しない場合は `ValueError` を送出する。 |
 | `undo_move32(mv)` | `mv: Move32` | `None` | 直前に適用した `Move32` を取り消して 1 手戻す。直前の手と一致しない場合は `ValueError` を送出する。 |
 | `pop()` | なし | `Move32 \| None` | 直前の指し手を取り消して `Move32` を返す。履歴が空の場合は `None` を返す。 |
@@ -267,7 +269,7 @@ board.apply_usi("7g7f")
 
 target = Square.from_usi("7e")
 print(board.is_attacked_by(target, Color.BLACK))  # => True
-print(board.attacks_by(Color.BLACK, PieceType.BISHOP).contains(Square.from_usi("3c")))  # => True
+assert board.attacks_by(Color.BLACK, PieceType.BISHOP).test(Square.from_usi("3c"))
 ```
 
 ---
@@ -304,14 +306,14 @@ if board.is_legal_move(candidate):
 | プロパティ / メソッド | 引数 | 戻り値 | 説明 |
 |---|---|---|---|
 | `turn` | プロパティ（読取専用） | `Color` | 現在の手番（`Color.BLACK` または `Color.WHITE`）。 |
-| `game_ply` | プロパティ（読取専用） | `int` | 初期局面からの手数（平手初期局面では `1`）。 |
+| `game_ply` | プロパティ（読取専用） | `int` | SFEN の末尾に記録する手数（平手初期局面では `1`）。 |
 | `zobrist_hash()` | なし | `int` | 現在局面の 64 ビット Zobrist ハッシュ値を返す。 |
 | `is_in_check()` | なし | `bool` | 現在手番の玉に王手がかかっていれば `True` を返す。 |
-| `is_mated()` | なし | `bool` | 現在局面が詰み（王手がかかっており合法手が 0 件）であれば `True` を返す。 |
+| `is_mated()` | なし | `bool` | 現在局面に合法手がなければ `True` を返す。王手の有無も条件にする詰み判定には `is_in_check()` と組み合わせる。 |
 | `repetition_state()` | なし | `RepetitionState` | 現在局面の千日手および優劣局面判定を `RepetitionState` で返す。 |
 | `is_repetition(threshold=3)` | `threshold: int = 3` | `bool` | 現局面と完全一致する過去局面が `threshold` 回以上あれば `True` を返す。既定値の `3` は現局面を含む 4 回目に対応する。 |
 | `can_declare_win()` | なし | `bool` | 現在手番が入玉宣言勝ちの条件を満たしていれば `True` を返す。 |
-| `evaluate_declaration()` | なし | `dict[str, Any]` | 入玉宣言勝ちの判定結果と内訳を辞書で返す。 |
+| `evaluate_declaration()` | なし | `dict[str, object]` | 入玉宣言勝ちの判定結果と内訳を辞書で返す。 |
 | `solve_mate_in_one()` | なし | `Move32 \| None` | 現在局面に 1 手詰めが存在すればその詰め手を `Move32` で返し、存在しなければ `None` を返す。 |
 
 持駒が異なる同一盤面が履歴に挟まっても、完全一致の反復回数を数える。
@@ -321,6 +323,7 @@ if board.is_legal_move(candidate):
 ### `evaluate_declaration()` の戻り値スキーマ
 
 `evaluate_declaration()` が返す辞書は、共通キーと `detail_type` に応じた詳細キーを持つ。
+`Board()` の入玉ルールは `None` であり、点数の内訳は `detail_type` が `"POINT_RULE"` の場合に限って取得できる。
 
 | キー | 条件 | 値の型 | 説明 |
 |---|---|---|---|
@@ -344,8 +347,7 @@ from rsshogi.core import Board
 
 board = Board()
 info = board.evaluate_declaration()
-print(info["rule"], info["can_declare"], info["points"], info["required_points"])
-# => Point27 False 27 28
+assert info == {"rule": "None", "can_declare": False, "detail_type": "NO_RULE"}
 ```
 
 ---
@@ -365,9 +367,9 @@ PositionState.from_sfen(sfen: str) -> PositionState
 | プロパティ / メソッド | 引数 | 戻り値 | 説明 |
 |---|---|---|---|
 | `side_to_move` | プロパティ（読取および書込） | `Color` | 手番（`Color.BLACK` または `Color.WHITE`）。 |
-| `ply` | プロパティ（読取および書込） | `int` | 手数（`0..=65535`、範囲外の代入は `ValueError`）。 |
-| `board` | プロパティ（読取専用） | `list[Piece]` | 盤上 81 マスの駒を格納した長さ 81 のリスト。 |
-| `hands` | プロパティ（読取専用） | `tuple[Hand, Hand]` | `(先手の持ち駒, 後手の持ち駒)` のタプル。 |
+| `ply` | プロパティ（読取および書込） | `int` | 手数（`0..=65535`）。`u32` に収まる上限超過は `ValueError`、負数など `u32` に収まらない値は `OverflowError`。 |
+| `board` | プロパティ（読取専用） | `list[Piece]` | 盤上 81 マスの駒を格納した長さ 81 のリスト。マス番号の昇順で、配置を変更するには `set_piece()` を使う。 |
+| `hands` | プロパティ（読取専用） | `tuple[Hand, Hand]` | `(先手の持ち駒, 後手の持ち駒)` のタプル。局面の持ち駒を変更するには `set_hand()` を使う。 |
 | `piece_on(square)` | `square: Square` | `Piece` | 指定マスの駒を返す。`Square.NONE` は `ValueError` を送出する。 |
 | `set_piece(square, piece)` | `square: Square`, `piece: Piece` | `None` | 指定マスに駒を配置する。空きマスにする場合は `Piece(0)` を渡す。 |
 | `hand(color)` | `color: Color` | `Hand` | 指定手番の持ち駒を返す。 |
@@ -430,7 +432,7 @@ report = state.validate_all()
 assert not report.is_valid()
 for issue in report.issues:
     print(issue.kind, issue.file_usi, issue.message)
-# => DOUBLE_PAWN 7 Double pawn for Black on file 7
+    assert issue.kind == "DOUBLE_PAWN" and issue.file_usi == "7"
 
 # 修正して Board に反映する
 state.set_piece(Square.from_usi("7f"), Piece(0))

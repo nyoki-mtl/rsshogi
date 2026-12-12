@@ -6,23 +6,11 @@
 
 ## 128 ビット論理演算と SSE2 / SSE4.1 命令
 
-`Bitboard` は `#[repr(C, align(16))]` で 16 バイト境界にアラインされているため、`x86_64` 環境（`not(miri)`）では SSE2 および SSE4.1 の 128 ビット SIMD 命令（`core::arch::x86_64`）を用いて、`p[0]` と `p[1]` の 2 レーンを 1 命令で同時処理する。
-Miri 実行時や `const fn` 文脈、および非 x86_64 ターゲットでは、自動的に同じ意味を持つスカラー実装（`[u64; 2]` の要素ごと演算）へフォールバックする。
-
-| `Bitboard` の操作 | x86_64 SIMD イントリンシック | 発行される機械語命令 | スカラー実装（`const fn` / フォールバック） |
-| :--- | :--- | :--- | :--- |
-| `self & rhs`（論理積） | `_mm_and_si128` | `pand` / `vpand` | `[p[0] & rhs.p[0], p[1] & rhs.p[1]]` |
-| `self \| rhs`（論理和） | `_mm_or_si128` | `por` / `vpor` | `[p[0] \| rhs.p[0], p[1] \| rhs.p[1]]` |
-| `self ^ rhs`（排他的論理和） | `_mm_xor_si128` | `pxor` / `vpxor` | `[p[0] ^ rhs.p[0], p[1] ^ rhs.p[1]]` |
-| `self.andnot(rhs)`（差集合 `self & !rhs`） | `_mm_andnot_si128(rhs, self)` | `pandn` / `vpandn` | `[p[0] & !rhs.p[0], p[1] & !rhs.p[1]]` |
-| `!self`（盤面内ビット反転） | `BOARD_MASK` との XOR | `pxor` / `vpxor` | `[!p[0] & BOARD_MASK_LOW, !p[1] & BOARD_MASK_HIGH]` |
-| `self.intersects(rhs)`（交差判定） | `_mm_testz_si128(a, b) == 0` | `ptest` / `vptest` | `((p[0] & rhs.p[0]) \| (p[1] & rhs.p[1])) != 0` |
-| `self == rhs`（等値比較） | `_mm_testz_si128(a ^ b, a ^ b) != 0` | `pxor` + `ptest` | `p[0] == rhs.p[0] && p[1] == rhs.p[1]` |
-
-特に注目すべきは、差集合演算 `andnot` と SSE4.1 の `_mm_testz_si128`（`ptest` 命令）である。
-
-- **`andnot` による命令統合**：移動先マスクから味方駒を除外する `attacks & !our_pieces` を素直に書くと、ビット反転（`!our_pieces`）とマスク処理の後に AND を行う 2〜3 命令が必要になる。`attacks.andnot(our_pieces)` は SSE2 の `_mm_andnot_si128`（第 1 引数をビット反転して第 2 引数と AND をとる 1 命令）に直接対応し、盤外ビットのマスク処理も不要となる。
-- **`_mm_testz_si128` による 128 ビット一括ゼロ判定**：`intersects`（2 つのビットボードに共通のマスがあるか）や `PartialEq::eq`（2 つのビットボードが完全に等しいか）を 64 ビット汎用レジスタで行うと、`p[0]` と `p[1]` の比較結果を合成する必要がある。SSE4.1 が有効な環境では `_mm_testz_si128` を使うことで、128 ビットレジスタ全体の AND 結果がゼロかどうかを CPU の ZF（ゼロフラグ）へ直接反映させ、分岐予測ミスやレジスタ間転送を省いている。
+x86_64 では、コンパイル対象の `target_feature` に応じて論理演算を実装する。
+SSE2 が有効なビルドでは AND、OR、XOR と差集合 `and_not` に 128 ビットのイントリンシックを使う。
+たとえば `a.and_not(b)` は `a & !b` を表し、SSE2 の `_mm_andnot_si128` には `b`、`a` の順に渡す。
+`intersects` は SSE4.1 が有効なら `_mm_testz_si128(a, b) == 0`、それ以外では各 64 ビット要素の論理積で共通マスの有無を確認する。
+CPU 機能の選択はビルド時に行う。Miri 用の分岐は演算ごとの実装で定めている。
 
 ### 実例 1：`by_piece[PAWN] & by_color[BLACK]` による先手歩の抽出
 
@@ -81,9 +69,9 @@ Miri 実行時や `const fn` 文脈、および非 x86_64 ターゲットでは�
 }
 </script>
 
-### 実例 2：`attacks.andnot(our_pieces)` による味方駒の除外
+### 実例 2：`attacks.and_not(our_pieces)` による味方駒の除外
 
-`5五` の先手飛車の利き（`rook_attacks`）に対し、左隣の `6五` にある味方の歩がブロッカーになると同時に、`andnot(our_pieces)` によって移動先から除外される様子を示す。
+`5五` の先手飛車の利き（`rook_attacks`）に対し、左隣の `6五` にある味方の歩がブロッカーになると同時に、`and_not(our_pieces)` によって移動先から除外される様子を示す。
 青い矢印が移動可能な方向、赤い丸と赤矢印が味方駒によって遮断および除外されたマスである。
 
 <div id="bb-examples-live-1" style="width:550px;height:510px;margin:1rem auto;border:1px solid #ddd;"></div>
@@ -136,34 +124,20 @@ pub const fn count(&self) -> u32 {
 ```
 
 `popcnt` が有効な x86_64 環境では、各 64 ビット要素に対するハードウェア `popcnt` 命令を使える。
-NEON が有効な AArch64 では、コンパイラが `cnt` 命令へ変換する。
+NEON が有効な AArch64 では、コンパイラが `cnt` 命令を使う場合がある。
 インライン化後に 128 ビット一括の処理へ統合される場合もあり、具体的なロードや水平加算の命令列はコンパイラと呼び出し方に依存する。
 `const fn` のため、定数評価にも利用できる。
 
 ### 最下位ビットの抽出と消去（`pop_lsb` / `Iterator`）
 
-`Bitboard` は `Iterator<Item = Square>` を実装しており、`for sq in bb` と書くだけで内部的に `pop_lsb(&mut self)` が繰り返される。
+`Bitboard::iter()` が返す `BitIter` は、ビットボードのコピーから `pop_lsb()` でマスを順に取り出す。
+`pop_lsb()` は空なら `None` を返し、空でなければ次のように処理する。
 
-```rust
-pub fn pop_lsb(&mut self) -> Option<Square> {
-    if self.p[0] != 0 {
-        let idx = self.p[0].trailing_zeros() as i8;
-        self.p[0] &= self.p[0] - 1;
-        return Some(unsafe { Square::from_raw_unchecked(idx) });
-    }
-    if self.p[1] != 0 {
-        let idx = self.p[1].trailing_zeros() as i8 + 63;
-        self.p[1] &= self.p[1] - 1;
-        return Some(unsafe { Square::from_raw_unchecked(idx) });
-    }
-    None
-}
-```
+1. `p[0]` に立っているビットがあれば、`trailing_zeros()` でマス番号を求めて最下位のビットを消す。
+2. `p[0]` が空なら `p[1]` を調べ、求めたビット位置に 63 を加える。
 
-1. **1〜7 筋の走査（`self.p[0] != 0`）**：将棋盤の全体の約 78%（63 / 81 マス）は `p[0]` に含まれるため、まず `p[0]` を検査する。`trailing_zeros()`（`tzcnt` または `bsf` 命令）で最下位ビット位置 `idx` を取得し、`self.p[0] &= self.p[0] - 1`（BMI1 の `blsr` 命令にコンパイルされる）でその最下位ビットだけを `0` に消去する。
-2. **8〜9 筋の走査（`self.p[1] != 0`）**：`p[0]` が空になったら `p[1]` を同様に走査し、ビット位置に `+ 63` を加算して `Square`（`63..=80`）を返す。
-
-また、検査対象のマスが 1〜7 筋か 8〜9 筋かがあらかじめ分かっているホットパス向けに、片方の 64 ビット要素だけを走査する `for_each_low`（`p[0]` のみ）と `for_each_high`（`p[1]` のみ）も提供されている。
+最下位ビットの消去には、BMI1 を有効にした x86_64 ビルドで `_blsr_u64` を使い、それ以外では非ゼロ値 `x` に `x & (x - 1)` を適用する。
+`unsafe` な `pop_lsb_unchecked()` を呼ぶ場合は、呼び出し側がビットボードの非空を保証する。
 
 以下のアニメーションは、`2七`（`idx = 15`）、`5七`（`idx = 42`）、`8七`（`idx = 69`）の 3 枚の歩が立っているビットボードに対し、`pop_lsb()` を繰り返してインデックスの小さい順（`2七` → `5七` → `8七`）に 1 枚ずつ取り出して消去していく様子を示している。
 
@@ -267,12 +241,8 @@ pub fn pop_lsb(&mut self) -> Option<Square> {
 
 ### 3. `Bitboard::is_aligned(from, to, king)`
 
-3 つのマス `from`、`to`、`king` が縦、横、斜めの同一直線上にあり、かつ **`from` と `to` が `king` から見て同じ側（同じレイ方向）に存在するか** を判定する `const fn` である。
+3 つのマス `from`、`to`、`king` が縦、横、斜めの同一直線上にあり、かつ **`from` と `to` が `king` から見て同じ側（同じレイ方向）に存在するか** を判定する。
 
-```rust
-let same_line = from_df * to_dr == from_dr * to_df;
-let same_side = (from_df * to_df + from_dr * to_dr) > 0;
-```
-
-単なる同一直線判定（外積 `from_df * to_dr == from_dr * to_df`）だけでなく、内積 `(from_df * to_df + from_dr * to_dr) > 0` を条件に含めることで、玉を挟んで反対側にあるマスを除外している。
-この関数は `legality.rs` のピン整合性確認や、`mate.rs`（1 手詰めソルバ）における玉方の応手の高速なピン安全性フィルタ（`surely_legal_defender_move`）で直接呼び出される。
+まず筋、段、筋と段の差、筋と段の和のいずれかが 3 マスで等しいことを確認する。
+次に玉を起点とした `from` と `to` への変位の内積が正であることを確かめ、玉を挟んで反対側にあるマスを除外する。
+この関数は `Position` のピン整合性確認や、`mate.rs`（1 手詰めソルバ）における玉方の応手の高速なピン安全性フィルタ（`surely_legal_defender_move`）で直接呼び出される。

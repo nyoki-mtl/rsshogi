@@ -1,7 +1,7 @@
 # Python API リファレンス
 
 `rsshogi` は Rust 製将棋ライブラリの Python バインディングである。
-高速な盤面操作、合法手生成、複数形式の棋譜読み書き、定跡検索、機械学習向けバイナリ変換を型安全な API として提供する。
+盤面操作、合法手生成、棋譜と定跡の入出力、学習用バイナリへの変換を Python から利用できる。
 
 ## このリファレンスの読み方
 
@@ -11,22 +11,22 @@
 - **一覧表と詳細解説**：各クラスのメソッドやプロパティを機能別の表で整理し、引数や戻り値の詳細が重要なメソッドは個別の節とコード例で解説する。
 - **例外方針**：多くの API は共通の例外規則に従う。
   - **型が不正**：`TypeError` を送出する。
-  - **値は型として正しいが内容が不正**（不正な SFEN や USI 文字列、非合法手、範囲外の整数など）：`ValueError` を送出する。
-  - **履歴や検索結果が空**：`None` を返す（例：`board.last_move()`、`board.pop()`、`book.get(key)`）。
+  - **値は型として正しいが内容が不正**（不正な SFEN や USI 文字列、非合法手など）：多くの API は `ValueError` を送出する。引数の整数型に収まらない値では `OverflowError` となる場合がある。
+  - **履歴や検索結果が空**：`None` を返す（例：`board.last_move()`、`board.pop()`、`book.get(board)`）。
 
 ## インストール
 
-通常の環境では標準パッケージをインストールする。
+Python 3.10 以降で標準パッケージをインストールする。
 
 ```bash
-pip install rsshogi
+python -m pip install rsshogi
 ```
 
 AVX2 対応の x86_64 CPU 環境では、SIMD 命令を有効化した高速版パッケージを選択できる。
 通常版と高速版は同じ `rsshogi` モジュール名を提供するため、環境ごとにどちらか一方のみをインストールする。
 
 ```bash
-pip install rsshogi-avx2
+python -m pip install rsshogi-avx2
 ```
 
 ## モジュール構成
@@ -36,7 +36,7 @@ pip install rsshogi-avx2
 
 | モジュール | 主な型と関数 | 説明 |
 |---|---|---|
-| [`rsshogi.core`](board.md) | `Board`, `PositionState`, `ValidationReport`, `ValidationIssue`, `Move`, `Move32`, `AperyMove`, `AperyMove32`, `UsiPositionParts`, `to_move()`, `parse_usi_position()`, `parse_usi_position_parts()`, `normalize_usi_position()` | 盤面管理、局面検証、指し手表現、USI 局面文字列の解析を行う。 |
+| [`rsshogi.core`](board.md) | `Board`, `PositionState`, `ValidationReport`, `ValidationIssue`, `Move`, `Move32`, `AperyMove`, `AperyMove32`, `UsiPositionParts`, `to_move()`, `parse_usi_position()`, `parse_usi_position_parts()`, `normalize_usi_position()` | [盤面操作と局面検証](board.md)、[指し手](move.md)、[USI 局面解析](usi.md#usi-position-文字列の解析と正規化rsshogicore)を扱う。 |
 | [`rsshogi.types`](types.md) | `Color`, `PieceType`, `Piece`, `Square`, `Bitboard`, `Hand`, `MoveType`, `RepetitionState` | 手番、駒、マス目、ビットボード、持ち駒などの基本型を提供する。 |
 | [`rsshogi.record`](record.md) | `Record`, `RecordEditor`, `RecordMetadata`, `RecordMetadataKey`, `MoveEntry`, `SpecialMoveEntry`, `RecordEntry`, `RecordNodeId`, `EngineInfo`, `TimeControl`, `GameResult`, `GameResultInfo`, `RecordBuilder`, `RecordMetadataBuilder`, `decode_pack()`, `write_pack()`, `decode_sbinpack()`, `write_sbinpack()` | 棋譜の解析、編集、書き出し、および学習用バイナリ変換を行う。 |
 | [`rsshogi.book`](book.md) | `NativeBook`, `NativeBookEditor`, `NativeBookBuilder`, `NativeScore`, `YaneuraOuBook`, `SbkBook` | 定跡の部分参照、編集、構築と外部形式の読込。 |
@@ -48,6 +48,8 @@ pip install rsshogi-avx2
 | [`rsshogi.numpy`](numpy.md) | `PackedSfen`, `PackedSfenValue`, `HuffmanCodedPos`, `HuffmanCodedPosAndEval` | 学習データのバイナリ構造に対応する NumPy `dtype` を定義する。 |
 
 ### インポート例
+
+`rsshogi.numpy` の構造化 `dtype` を使う例には NumPy が必要である。
 
 ```python
 from rsshogi.core import (
@@ -165,10 +167,10 @@ from rsshogi.numpy import (
 | [`MoveEntry`](record.md#moveentry) | `rsshogi.record` | 1 手分の指し手、消費時間、コメント、エンジン解析情報を保持するクラスである。 |
 | [`SpecialMoveEntry`](record.md#specialmoveentry) | `rsshogi.record` | 投了、千日手、入玉宣言勝ちなどの終局特殊手を表すクラスである。 |
 | [`RecordEntry`](record.md#recordentry) | `rsshogi.record` | ツリーノードが保持する通常手または終局特殊手の共用体ラッパである。 |
-| [`RecordNodeId`](record.md#分岐変化手順の走査と-recordeditor) | `rsshogi.record` | 棋譜ツリー内のノード識別子を表す整数型エイリアス（`int`）である。 |
+| [`RecordNodeId`](record.md#分岐変化手順の走査と-recordeditor) | `rsshogi.record` | 棋譜ツリー内のノード識別子を表すラッパー型である。走査メソッドでは整数 ID を使う。 |
 | [`EngineInfo`](record.md#engineinfo) | `rsshogi.record` | 評価値、探索深さ、ノード数、拡張テレメトリを保持するクラスである。 |
 | [`TimeControl`](record.md#timecontrol) | `rsshogi.record` | 持ち時間、秒読み、フィッシャー加算秒を表すクラスである。 |
-| [`GameResult`](record.md#gameresult) | `rsshogi.record` | 18 種類の対局結果を表す列挙型クラスである。 |
+| [`GameResult`](record.md#gameresult) | `rsshogi.record` | 対局結果を数値コードと名前で表す型である。 |
 | [`GameResultInfo`](record.md#gameresultinfo) | `rsshogi.record` | 終局結果、手数、終局理由、終局消費時間、終局コメントを束ねた読み取り専用ビューである。 |
 | [`RecordBuilder`](record.md#recordbuilder) | `rsshogi.record` | 本手順から `Record` を組み立てるビルダークラスである。 |
 | [`RecordMetadataBuilder`](record.md#recordmetadatabuilder) | `rsshogi.record` | `RecordMetadata` を組み立てるビルダークラスである。 |
@@ -199,7 +201,7 @@ from rsshogi.numpy import (
 | [`UsiInfo`](usi.md#usiinfo) | `rsshogi.usi` | USI `info` 行の解析結果を保持するデータクラスである。 |
 | [`UsiBestMove`](usi.md#usibestmove) | `rsshogi.usi` | USI `bestmove` 行の指し手と予想応手を保持するデータクラスである。 |
 | [`UsiGoCommand`](usi.md#usigocommand) | `rsshogi.usi` | USI `go` コマンド文字列を組み立てるデータクラスである。 |
-| [`UsiScore`](usi.md#usiscore) | `rsshogi.usi` | センチポーン評価値と詰み手数エンコーディングを扱うイミュータブルなデータクラスである。 |
+| [`UsiScore`](usi.md#usiscore) | `rsshogi.usi` | センチポーン評価値や詰み距離を表す `int` の派生型である。 |
 | [`UsiBound`](usi.md#usibound) | `rsshogi.usi` | 評価値の上界、下界、正確値を表す列挙型である。 |
 | [`SazGame`](sazpack.md#sazgame) | `rsshogi.sazpack` | SAZ2 形式の 1 局分の自己対局データである。 |
 | [`SazPosition`](sazpack.md#sazposition) | `rsshogi.sazpack` | SAZ2 形式の 1 局面分の探索統計と着手データである。 |
@@ -219,7 +221,7 @@ from rsshogi.numpy import (
 | [`to_move(mv)`](move.md#to_move) | `rsshogi.core` | `Move`、`Move32`、または `0..=65535` の `int` を `Move` に変換する（範囲外の整数は `ValueError`）。 |
 | [`parse_usi_position(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | USI `position` の初期局面に手順を適用した `Board` を返す。 |
 | [`parse_usi_position_parts(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | USI `position` 文字列を初期局面 SFEN、指し手列、最終局面 SFEN に分解する。 |
-| [`normalize_usi_position(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | 最終局面の SFEN を返す。空文字列、または手順を指定しない平手の初期局面では `"startpos"` を返す。 |
+| [`normalize_usi_position(position)`](usi.md#usi-position-文字列の解析と正規化rsshogicore) | `rsshogi.core` | 最終局面の SFEN を返す。空文字列、または `moves` トークンのない平手初期局面では `"startpos"` を返す。 |
 | [`decode_pack(data)`](record.md#pack-形式の一括読み書き) | `rsshogi.record` | `pack` バイト列から全対局を `list[Record]` として復号する。 |
 | [`decode_pack_file(path)`](record.md#pack-形式の一括読み書き) | `rsshogi.record` | `pack` ファイルから全対局を `list[Record]` として読み込む。 |
 | [`write_pack(records)`](record.md#pack-形式の一括読み書き) | `rsshogi.record` | 複数の `Record` を `pack` バイト列へシリアライズする。 |
@@ -249,7 +251,7 @@ from rsshogi.numpy import (
 | フォーマット | 読み込み | 書き出し | 主な対応 API | 説明 |
 |---|---|---|---|---|
 | KIF / KIFU | 対応 | 対応 | [`Record.from_kif_str()`](record.md#読み込みクラスメソッド), [`Record.to_kif()`](record.md#書き出しインスタンスメソッド) | 柿木形式の棋譜であり、変化手順や消費時間、コメントに対応する。 |
-| KI2 / KI2U | 対応 | 対応 | [`Record.from_ki2_str()`](record.md#読み込みクラスメソッド), [`Record.to_ki2()`](record.md#書き出しインスタンスメソッド) | 移動元座標を省略した柿木形式の棋譜である。 |
+| KI2 | 対応 | 対応 | [`Record.from_ki2_str()`](record.md#読み込みクラスメソッド), [`Record.to_ki2()`](record.md#書き出しインスタンスメソッド) | 移動元座標を省略した柿木形式の棋譜である。 |
 | CSA | 対応 | 対応 | [`Record.from_csa_str()`](record.md#読み込みクラスメソッド), [`Record.to_csa()`](record.md#書き出しインスタンスメソッド) | CSA 標準棋譜形式（V2.2 / V3.0、複数局 `/` 区切り）に対応する。 |
 | JKF | 対応 | 対応 | [`Record.from_jkf_str()`](record.md#読み込みクラスメソッド), [`Record.to_jkf()`](record.md#書き出しインスタンスメソッド) | JSON Kifu Format であり、分岐手順にも対応する。 |
 | USI position | 対応 | 対応 | [`parse_usi_position()`](usi.md#usi-position-文字列の解析と正規化rsshogicore), [`Record.from_usi_position()`](record.md#読み込みクラスメソッド) | `position startpos moves ...` や `sfen ...` 形式の手順文字列である。 |

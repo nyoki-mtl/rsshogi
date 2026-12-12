@@ -35,15 +35,15 @@ from rsshogi.record import (
 ```python
 Record(
     init_position_sfen: str,
-    moves: Sequence[MoveEntry | Move32 | Move | int | str] | None = None,
-    metadata: RecordMetadata | Mapping[str, Any] | None = None,
-    terminal: SpecialMoveEntry | GameResult | int | str | None = None,
+    moves: Sequence[MoveEntry] | None = None,
+    metadata: RecordMetadata | None = None,
+    terminal: SpecialMoveEntry | None = None,
     initial_comment: str | None = None,
 ) -> Record
 ```
 
 1 局分の棋譜全体（初期局面、開始局面コメント、本手順と変化手順のツリー、対局ヘッダ情報、終局結果）を保持するクラスである。
-直接コンストラクタで生成できるほか、KIF、KI2、CSA、JKF、USI `position`、辞書、各種バイナリ形式から生成できる。
+既存の棋譜を読むには形式ごとの `from_*_str()` または `from_*_file()` を使う。手順を組み立てるには、`MoveEntry` の列をコンストラクタや `from_main_line()` に渡すか、USI 文字列の列を `from_usi_main_line()` に渡す。
 
 ### プロパティ
 
@@ -53,10 +53,10 @@ Record(
 | `initial_comment` | `str \| None` | 可 | 開始局面（手数 0）に対応するコメント。 |
 | `moves` | `list[MoveEntry]` | 不可 | 本手順の指し手リスト。 |
 | `move_count` | `int` | 不可 | 本手順の指し手数（`len(record.moves)` と同値）。 |
-| `metadata` | `RecordMetadata` | 可 | 対局ヘッダ情報（`RecordMetadata` または辞書を代入可能）。 |
+| `metadata` | `RecordMetadata` | 可 | 対局ヘッダ情報のコピー。変更するには `RecordMetadata` を代入するか、`update_metadata()` などの更新メソッドを使う。 |
 | `result` | `GameResult` | 不可 | 本手順の終局結果。終局特殊手がない棋譜では `GameResult.INVALID` を返す。 |
 | `result_info` | `GameResultInfo` | 不可 | 本手順の終局情報のビュー（取得時点のスナップショット）。 |
-| `main_terminal` | `SpecialMoveEntry \| None` | 可 | 本手順末尾の終局特殊手（`SpecialMoveEntry` / `GameResult` / `int` / `str` を代入可能。`None` 代入による消去は不可）。 |
+| `main_terminal` | `SpecialMoveEntry \| None` | 可 | 本手順末尾の終局特殊手（`SpecialMoveEntry` を代入する。`None` を代入すると `ValueError`）。 |
 | `game_name` | `str \| None` | 不可 | `metadata.game_name` のショートカット。 |
 | `game_type` | `str \| None` | 不可 | `metadata.game_type` のショートカット。 |
 | `updated_date` | `str \| None` | 不可 | `metadata.updated_date` のショートカット。 |
@@ -69,9 +69,9 @@ Record(
 
 | メソッド | 引数 | 戻り値 | 説明 |
 |---|---|---|---|
-| `extend_main_line(moves)` | `moves: Sequence[MoveEntry \| Move32 \| Move \| int \| str]` | `list[int]` | 本手順の末尾に指し手列を追加し、追加された各ノード ID のリストを返す。各手は局面上で合法性を検証する。 |
-| `set_main_terminal(terminal)` | `terminal: SpecialMoveEntry \| GameResult \| int \| str` | `int` | 本手順の末尾に終局特殊手を設定し、そのノード ID を返す。 |
-| `update_metadata(patch, *, strict=False)` | `patch: RecordMetadata \| Mapping[str, Any]`, `strict: bool = False` | `None` | メタデータを部分更新する。辞書で値に `None` を指定したキーはクリアされる。 |
+| `extend_main_line(moves)` | `moves: Sequence[MoveEntry]` | `list[int]` | 本手順の末尾に指し手列を追加し、追加された各ノード ID のリストを返す。各手は局面上で合法性を検証する。 |
+| `set_main_terminal(terminal)` | `terminal: SpecialMoveEntry` | `int` | 本手順の末尾に終局特殊手を設定し、そのノード ID を返す。 |
+| `update_metadata(patch, *, strict=False)` | `patch: RecordMetadata \| dict`, `strict: bool = False` | `None` | `RecordMetadata` を渡すと全体を置き換える。辞書では指定したキーを更新し、値が `None` のキーを消去する。 |
 | `set_metadata_attribute(key, value)` | `key: str`, `value: str` | `None` | `metadata.attributes[key]` を追加または更新する。 |
 | `remove_metadata_attribute(key)` | `key: str` | `str \| None` | `metadata.attributes` から指定キーを削除し、以前の値を返す。 |
 | `clear_metadata_attributes()` | なし | `None` | `metadata.attributes` をすべて消去する。 |
@@ -95,11 +95,11 @@ Record(
 | `from_jkf_file(path, encoding="utf-8")` | `path: str \| PathLike`, `encoding: str = "utf-8"` | `Record` | JKF ファイルから棋譜を読み込む。 |
 | `from_usi_position(position, *, allow_special_tokens=False)` | `position: str`, `allow_special_tokens: bool = False` | `Record` | USI `position` コマンド文字列から棋譜を生成する。`allow_special_tokens=True` の場合は末尾の `resign` や `win` などの終局トークンも受理する。 |
 | `from_pack(data)` | `data: bytes \| bytearray` | `Record` | `pack` バイナリ（単一局）から棋譜を復元する。 |
-| `from_sbinpack(data)` | `data: bytes \| bytearray` | `Record` | `sbinpack` バイナリから棋譜を復元する。 |
+| `from_sbinpack(data)` | `data: bytes \| bytearray` | `Record` | 1 チェーンの `sbinpack` バイナリから棋譜を復元する。複数チェーンは `decode_sbinpack()` を使う。 |
 | `from_sbinpack_with_metadata(data)` | `data: bytes \| bytearray` | `tuple[Record, bytes]` | `sbinpack` バイナリから棋譜と付属メタデータ（`bytes`）のタプルを復元する。 |
 | `from_main_line(init_position_sfen, moves, terminal=None, metadata=None, initial_comment=None)` | 初期局面、本手順、終局情報、メタデータ | `Record` | 本手順の指し手列から合法性を検証しながら棋譜を生成する。 |
 | `from_usi_main_line(...)` | 初期局面、USI 手順、各種テレメトリ配列 | `Record` | USI 文字列リストと評価値や消費時間などの配列から一括で棋譜を生成する（詳細は後述）。 |
-| `from_dict(data, *, strict=False)` | `data: Mapping[str, Any]`, `strict: bool = False` | `Record` | 辞書から棋譜を生成する。 |
+| `from_dict(data, *, strict=False)` | `data: dict`, `strict: bool = False` | `Record` | 辞書から棋譜を生成する。 |
 
 #### `Record.from_usi_main_line` のシグネチャ
 
@@ -107,7 +107,7 @@ Record(
 Record.from_usi_main_line(
     init_position_sfen: str,
     usi_moves: Sequence[str],
-    result: SpecialMoveEntry | GameResult | int | str | None = None,
+    result: GameResult | int | str | None = None,
     move_times_ms: Sequence[int | None] | None = None,
     evals: Sequence[int | None] | None = None,
     nodes: Sequence[int | None] | None = None,
@@ -115,14 +115,14 @@ Record.from_usi_main_line(
     seldepths: Sequence[int | None] | None = None,
     wall_times_ms: Sequence[int | None] | None = None,
     latency_deltas_ms: Sequence[int | None] | None = None,
-    metadata: RecordMetadata | Mapping[str, Any] | None = None,
+    metadata: RecordMetadata | None = None,
     initial_comment: str | None = None,
 ) -> Record
 ```
 
 `init_position_sfen` には SFEN 文字列または `"startpos"` を指定できる。
 `evals[i]` は `usi_moves[i]` を指す前の局面における手番側視点のセンチポーン評価値である。
-各テレメトリ配列を指定する場合は `usi_moves` と同じ長さで渡す。
+テレメトリは指し手と同じ添字に対応する。該当する要素がない場合や要素が `None` の場合は未設定になる。
 
 ### 書き出し（インスタンスメソッド）
 
@@ -177,7 +177,8 @@ for entry in record.moves:
 ## 分岐（変化手順）の走査と `RecordEditor`
 
 KIF、KI2、JKF、および `sbinpack` の変化手順を含む棋譜は、内部で木構造として保持される。
-各ノードは整数型のノード ID（`RecordNodeId = int`）で識別される。
+Python の走査メソッドでは、各ノードを整数 ID で指定する。`RecordNodeId(raw)` は `.raw` と `int()` で整数を取得できるラッパー型である。
+その位置から先にある枝を調べるには `record.children(node_id)` を使う。
 
 ### `Record` の木構造参照メソッド
 
@@ -190,7 +191,7 @@ KIF、KI2、JKF、および `sbinpack` の変化手順を含む棋譜は、内�
 | `node_entry(node_id)` | `node_id: int` | `RecordEntry \| None` | 指定ノードが保持する `RecordEntry` を返す。ルートノードの場合は `None` を返す。 |
 | `node_move(node_id)` | `node_id: int` | `MoveEntry \| None` | 指定ノードが通常手であれば `MoveEntry` を返し、ルートまたは終局特殊手ノードであれば `None` を返す。 |
 | `node_terminal(node_id)` | `node_id: int` | `SpecialMoveEntry \| None` | 指定ノードが終局特殊手であれば `SpecialMoveEntry` を返し、それ以外は `None` を返す。 |
-| `into_editor()` | なし | `RecordEditor` | 現在局面を追跡しながら分岐を追加および移動できる `RecordEditor` を生成する。 |
+| `into_editor()` | なし | `RecordEditor` | 棋譜を複製し、ルートにカーソルを置いた `RecordEditor` を返す。 |
 
 ### `RecordEntry`
 
@@ -206,64 +207,60 @@ KIF、KI2、JKF、および `sbinpack` の変化手順を含む棋譜は、内�
 
 ### `RecordEditor`
 
-`record.into_editor()` で生成するカーソル付きの棋譜エディタである。
-カーソル位置の盤面状態を内部で管理するため、追加する指し手の合法性を検証しながら分岐を構築できる。
+空の棋譜から始めるには `RecordEditor("startpos")` または `RecordEditor(sfen)` を使う。
+既存の棋譜を編集するには `record.into_editor()` または `RecordEditor.from_record(record)` を使う。
+エディタはカーソル位置の局面を保持し、手を追加するたびに合法性を検証する。
 編集完了後は `into_record()` で `Record` を取り出す（`into_record()` 呼び出し後のエディタに対する操作は `ValueError` を送出する）。
 
 | メソッド | 引数 | 戻り値 | 説明 |
 |---|---|---|---|
-| `current_node_id()` | なし | `int` | 現在のカーソルが指すノード ID を返す。 |
-| `current_sfen()` | なし | `str` | カーソル位置の局面の SFEN 文字列を返す。 |
-| `current_board()` | なし | `Board` | カーソル位置の盤面のコピーを `Board` として返す。 |
-| `at_root()` | なし | `bool` | カーソルがルートノードにあれば `True` を返す。 |
-| `at_end()` | なし | `bool` | カーソル位置のノードに子ノードが存在しなければ `True` を返す。 |
-| `current_move()` | なし | `MoveEntry \| None` | カーソル位置の `MoveEntry`（ルートまたは終局ノードでは `None`）を返す。 |
-| `current_terminal()` | なし | `SpecialMoveEntry \| None` | カーソル位置の `SpecialMoveEntry`（通常手またはルートでは `None`）を返す。 |
-| `variations()` | なし | `list[int]` | カーソル位置のノードが持つ子ノード ID のリストを返す。 |
+| `current_node` | 読み取り専用 | `int` | カーソル位置のノード ID。 |
+| `position_sfen` | 読み取り専用 | `str` | カーソル位置の局面の SFEN。 |
+| `position` | 読み取り専用 | `Board` | カーソル位置の盤面のコピー。 |
+| `record()` | なし | `Record` | 編集中の棋譜のコピーを返す。 |
 | `go_to(node_id)` | `node_id: int` | `None` | 指定したノード ID へカーソルを移動し、盤面を再構築する。 |
-| `go_to_start()` | なし | `None` | ルートノードへカーソルを移動する。 |
-| `go_to_main_end()` | なし | `None` | 本手順の末尾ノードへカーソルを移動する。 |
 | `go_back()` | なし | `bool` | 親ノードへ 1 手戻る。移動できた場合は `True`、すでにルートの場合は `False` を返す。 |
 | `go_forward(child_index=0)` | `child_index: int = 0` | `bool` | 指定インデックスの子ノードへ 1 手進む。子が存在しない場合は `False` を返す。 |
-| `branch_to(node_id)` | `node_id: int` | `None` | 現在のノードの子ノードのうち、`node_id` と一致する枝へ 1 手進む。 |
-| `append_move(move, *, time_ms=None, comment=None, engine_info=None)` | `move: MoveEntry \| Move32 \| Move \| int \| str` ほか | `int` | 現在位置の子として通常手を追加し、カーソルを新しいノードへ進めてそのノード ID を返す。 |
-| `append_special(terminal)` | `terminal: SpecialMoveEntry \| GameResult \| int \| str` | `int` | 現在位置の子として終局特殊手を追加し、カーソルを新しいノードへ進めてそのノード ID を返す。 |
+| `branch_to(child_index=0)` | `child_index: int = 0` | `bool` | 指定した子に進み、その枝を同じ親の子の先頭に移す。子が存在しない場合は `False` を返す。 |
+| `append_move(move)` | `move: MoveEntry` | `int` | 通常手を追加してカーソルを進め、追加したノードの ID を返す。 |
+| `append_special(special)` | `special: SpecialMoveEntry` | `int` | 終局特殊手を追加してカーソルを進め、追加したノードの ID を返す。 |
 | `into_record()` | なし | `Record` | 編集結果の `Record` を取り出し、エディタを終了する。 |
 
 ```python
-from rsshogi.record import Record
+from rsshogi.record import MoveEntry, Record
 
 record = Record.from_usi_position("position startpos moves 7g7f 3c3d")
 editor = record.into_editor()
 
-# 1 手目（7g7f）の直後に戻って変化手順（8c8d）を追加する
-editor.go_to_main_end()
-editor.go_back()
-variation_node_id = editor.append_move("8c8d", comment="飛車先を突く変化")
-editor.append_move("2g2f")
+# 7g7f の直後から分岐を追加する
+first_move_id = record.main_line_ids()[0]
+editor.go_to(first_move_id)
+variation_id = editor.append_move(MoveEntry("8c8d", comment="飛車先を突く変化"))
+editor.append_move(MoveEntry("2g2f"))
 
 edited_record = editor.into_record()
-print(len(edited_record.children(edited_record.main_line_ids()[0])))  # => 2
+assert edited_record.children(first_move_id) == [record.main_line_ids()[1], variation_id]
 ```
 
 ---
 
 ## 辞書変換（`from_dict` / `to_dict`）と `TypedDict` 型
 
-`Record.from_dict(data, *, strict=False)` と `record.to_dict()` は、JSON シリアライズや外部スキーマとの変換に適した辞書構造を扱う。
+`Record.from_dict(data, *, strict=False)` と `record.to_dict()` は、本手順、開始局面、メタデータ、終局情報を辞書で受け渡すために使う。変化手順を保持するには、[対応する棋譜形式](../reference/formats/index.md)を選ぶ。
 型ヒント用に `RecordDict`、`RecordMetadataDict`、`MoveEntryDict`、`EngineInfoDict`、`TimeControlDict`、`GameResultInfoDict` の 6 つの `TypedDict` が `rsshogi.record` から提供されている。
 
 ### `from_dict` の入力スキーマ
 
+- **`version`**（`int`、任意）。`to_dict()` の出力値は `1`。
 - **`init_position_sfen`**（`str`、必須）：初期局面の SFEN 文字列。
 - **`initial_comment`**（`str | None`、任意）：開始局面コメント。
-- **`moves`**（`Sequence[Mapping[str, Any]]`、任意）：本手順の指し手リスト。各要素は以下のキーを持つ。
-  - `move`（必須）：`MoveEntry`、`Move32`、`Move`、`int`（`0..=65535` の 16 ビット `Move` 値、範囲外は `ValueError`）、または USI 文字列。各手は盤面上で合法性を検証する。
+- **`moves`**（任意）。本手順の指し手。各要素に `MoveEntry`、`Move32`、`Move`、16 ビットの整数値、USI 文字列、または以下のキーを持つ辞書を指定する。
+  - `move`（必須）。`Move32`、`Move`、`int`（`0..=65535` の 16 ビット `Move` 値、範囲外は `ValueError`）、または USI 文字列。各手は盤面上で合法性を検証する。
   - `time_ms`（`int | None`、任意）：消費時間（ミリ秒）。
   - `comment`（`str | None`、任意）：指し手コメント。
   - `engine_info`（`Mapping[str, Any] | None`、任意）：`eval`、`depth`、`nodes`、`seldepth`、`extras`（`dict[str, str | int | float | bool]`）を保持する辞書。
-- **`result`**（`Mapping[str, Any] | GameResult | int | str | None`、任意）：終局情報。辞書を渡す場合は `result` キー（`GameResult`、数値コード、または名前文字列）が必須であり、任意で `ply_count`、`reason`、`end_time_ms`、`end_comment` を指定できる。
-- **`metadata`**（`Mapping[str, Any] | None`、任意）：後述する `RecordMetadata` の各フィールドに対応する辞書。
+- **`result`**（`dict | GameResult | int | str`、任意）：終局情報。辞書を渡す場合は `result` キー（`GameResult`、数値コード、または名前文字列）が必須であり、任意で `ply_count`、`reason`、`end_time_ms`、`end_comment` を指定できる。
+- **`metadata`**（`RecordMetadata | dict | None`、任意）。`RecordMetadata` またはそのフィールドに対応する辞書。
 
 ### `strict` モードと `permissive` モードの違い
 
@@ -284,9 +281,9 @@ RecordMetadata(
     white_player: str | None = None,
     game_name: str | None = None,
     game_type: str | None = None,
-    time_control: TimeControl | str | None = None,
-    black_time_control: TimeControl | str | None = None,
-    white_time_control: TimeControl | str | None = None,
+    time_control: TimeControl | None = None,
+    black_time_control: TimeControl | None = None,
+    white_time_control: TimeControl | None = None,
     max_moves: int | None = None,
     impasse_rule: str | None = None,
     start_date: str | None = None,
@@ -307,7 +304,7 @@ KIF、KI2、CSA、JKF の対局ヘッダ情報を保持するクラスである�
 | `white_player` | `str \| None` | 後手（上手）の対局者名。 | KIF `後手：` / CSA `N-` |
 | `game_name` | `str \| None` | 対局名。 | JKF / カスタムヘッダ `game_name` |
 | `game_type` | `str \| None` | 対局種別。 | JKF / カスタムヘッダ `game_type` |
-| `time_control` | `TimeControl \| None` | 共通の持ち時間設定（`TimeControl` または spec 文字列を代入可能）。 | KIF `持ち時間：` / CSA `$TIME_LIMIT:` |
+| `time_control` | `TimeControl \| None` | 共通の持ち時間設定（`TimeControl` を代入する）。 | KIF `持ち時間：` / CSA `$TIME_LIMIT:` |
 | `black_time_control` | `TimeControl \| None` | 先手個別の持ち時間設定。 | KIF `先手持ち時間：` / CSA `$TIME+:` |
 | `white_time_control` | `TimeControl \| None` | 後手個別の持ち時間設定。 | KIF `後手持ち時間：` / CSA `$TIME-:` |
 | `max_moves` | `int \| None` | 最大手数規定。 | KIF `最大手数：` / CSA `$MAX_MOVES:` |
@@ -352,7 +349,7 @@ TimeControl(base_seconds: int, byoyomi_seconds: int, increment_seconds: int) -> 
 | `increment_seconds` | `int` | 1 手ごとの加算時間（秒）。 |
 | `to_spec()` / `str(tc)` | `str` | `"{base}+{byoyomi}+{increment}"` 形式（例：`"600+30+0"`）の文字列を返す。 |
 | `TimeControl.from_spec(spec)` | `TimeControl` | `"600+30+0"` 形式の文字列から `TimeControl` を生成する（クラスメソッド）。 |
-| `TimeControl.normalize_spec(spec)` | `str` | `"300.0+10+0"` のような表記を `"300+10+0"` に正規化する（静的メソッド）。 |
+| `TimeControl.normalize_spec(spec)` | `str` | `"300.0+10+0"` のような表記を `"300+10+0"` に正規化する（クラスメソッド）。 |
 
 ---
 
@@ -430,7 +427,7 @@ SpecialMoveEntry.from_result(
 ```
 
 投了、千日手、持将棋、入玉宣言勝ちなどの終局特殊手ノードを表すクラスである。
-`SpecialMoveEntry.from_result(...)` を使うと、`GameResult` から対応する `kind` を自動導出して生成できる（`GameResult.INVALID` は終局状態ではないため `ValueError` を送出する）。
+`SpecialMoveEntry.from_result(...)` は `GameResult` に対応する `kind` を選ぶ。終局を記録するときは確定した結果を指定する。
 
 | プロパティ | 型 | 書込 | 説明 |
 |---|---|:---:|---|
@@ -529,17 +526,13 @@ GameResult.from_str(name: str) -> GameResult
 裁定理由の保持には SAZ2 v4、SBINPACK、または rsshogi の KIF / KI2 拡張表記を使う。
 KIF / KI2 は終局特殊手の `裁定引分` と終局サマリーの `まで○手で裁定引分` を `DRAW_BY_ADJUDICATION` として読み込む。
 `裁定引分` は [KIF 形式の公式仕様](https://kakinoki.o.oo7.jp/kif_format.html)に定義された終局表記ではない。
-ShogiHome が使用する [tsshogi 2.3.4 の実装](https://github.com/sunfish-shogi/tsshogi/blob/bec83166c011eb662ee963f04ddb3fe2eb584c99/src/kakinoki.ts)は未知の終局理由を文字列として読み書きするが、裁定引分を引き分けとして分類する対応はない。
-他ソフトとの受け渡しでは、拡張表記の読み込みと結果の分類を確認する必要がある。
+他ソフトとの受け渡しでは、拡張表記を読み込めるか、引き分けに分類されるかを確認する。
 
 CSA `%HIKIWAKE` と JKF `HIKIWAKE` の読み込み結果は、`kind == "DRAW"`、`result == DRAW_BY_IMPASSE` である。
 これを KIF / KI2 に変換する場合は、結果に従って `持将棋` を出力し、読み戻しても `DRAW_BY_IMPASSE` を保持する。
 `SpecialMoveEntry("DRAW", GameResult.DRAW_BY_IMPASSE)` を直接指定した場合も同じである。
 
-旧版が出力した `引き分け` は裁定と持将棋を区別する情報を持たないため、裁定引分としては読み込まない。
-KIF の終局行は未知の特殊手（`kind == "UNKNOWN"`、結果は `PAUSED`）、終局サマリーだけの場合は結果未設定（`INVALID`）となる。
-KI2 の終局サマリーだけの場合は中断（`kind == "INTERRUPT"`、結果は `PAUSED`）となる。
-旧表記の結果を復元するには、生成元の対局情報で理由を確認する必要がある。
+`引き分け` とだけ書かれた入力から裁定の有無は判別できない。KIF の終局行では `UNKNOWN`（結果は `PAUSED`）となる。終局要約だけの場合は、KIF では `INVALID`、KI2 では `PAUSED` となる。
 
 ### `GameResultInfo`
 
@@ -557,35 +550,46 @@ KI2 の終局サマリーだけの場合は中断（`kind == "INTERRUPT"`、結�
 
 ## ビルダークラス（`RecordBuilder` / `RecordMetadataBuilder`）
 
-メソッドチェーンまたは段階的な設定で `Record` や `RecordMetadata` を組み立てるビルダークラスである。
+`RecordBuilder` と `RecordMetadataBuilder` は、公開フィールドに値を設定してから `build()` を呼ぶデータクラスである。
 
 ### `RecordBuilder`
 
 ```python
-RecordBuilder(init_position_sfen: str | None = None) -> RecordBuilder
+RecordBuilder(
+    init_position_sfen: str,
+    moves: list[MoveEntry] = ...,  # 省略時は空リスト
+    metadata: RecordMetadata | RecordMetadataBuilder | None = None,
+    terminal: SpecialMoveEntry | None = None,
+    initial_comment: str | None = None,
+) -> RecordBuilder
 ```
 
-`init_position_sfen=None` の場合は平手初期局面で初期化される。
-`build()` を呼ぶと内部状態から `Record` を生成し、ビルダー自身は空の初期状態にリセットされる。
-
-| メソッド | 引数 | 戻り値 | 説明 |
-|---|---|---|---|
-| `set_initial_position(sfen)` | `sfen: str` | `None` | 初期局面の SFEN を設定し、既存の指し手ツリーをリセットする。 |
-| `set_initial_comment(comment)` | `comment: str \| None` | `None` | 開始局面コメントを設定する。 |
-| `set_metadata(metadata)` | `metadata: RecordMetadata \| Mapping[str, Any]` | `None` | メタデータを設定する。 |
-| `update_metadata(patch, *, strict=False)` | `patch: RecordMetadata \| Mapping[str, Any]`, `strict: bool = False` | `None` | メタデータを部分更新する。 |
-| `add_move(move, *, time_ms=None, comment=None, engine_info=None)` | `move: MoveEntry \| Move32 \| Move \| int \| str` ほか | `int` | 本手順の末尾に 1 手追加し、ノード ID を返す。 |
-| `extend_moves(moves)` | `moves: Sequence[MoveEntry \| Move32 \| Move \| int \| str]` | `list[int]` | 本手順の末尾に複数手を追加し、ノード ID のリストを返す。 |
-| `set_terminal(terminal)` | `terminal: SpecialMoveEntry \| GameResult \| int \| str` | `int` | 本手順の末尾に終局特殊手を設定し、ノード ID を返す。 |
-| `build()` | なし | `Record` | 構築した `Record` を返す。 |
+`init_position_sfen` に開始局面の SFEN 文字列を指定する。
+`moves` に本手順の `MoveEntry` を並べ、`build()` で合法性を検証して棋譜を作る。
+`build()` の後も、ビルダーに設定した値は保持される。
 
 ### `RecordMetadataBuilder`
 
 ```python
-RecordMetadataBuilder() -> RecordMetadataBuilder
+RecordMetadataBuilder(**fields) -> RecordMetadataBuilder
 ```
 
-`set_event(v)`、`set_site(v)`、`set_black_player(v)`、`set_white_player(v)`、`set_game_name(v)`、`set_game_type(v)`、`set_time_control(v)`、`set_black_time_control(v)`、`set_white_time_control(v)`、`set_max_moves(v)`、`set_impasse_rule(v)`、`set_start_date(v)`、`set_end_date(v)`、`set_updated_date(v)`、`set_comment(v)`、`set_attribute(key, value)`、`remove_attribute(key)`、`clear_attributes()` を提供し、`build() -> RecordMetadata` で `RecordMetadata` を生成する。
+[`RecordMetadata`](#recordmetadata) と同名のフィールドをキーワード引数または属性代入で設定する。
+持ち時間には `TimeControl` を使い、追加の文字列属性は `attributes` 辞書に設定する。
+`build() -> RecordMetadata` でメタデータを取り出せるほか、ビルダーを `RecordBuilder.metadata` に直接指定できる。
+
+```python
+from rsshogi.core import Board
+from rsshogi.record import MoveEntry, RecordBuilder, RecordMetadataBuilder
+
+metadata = RecordMetadataBuilder(black_player="先手", white_player="後手")
+builder = RecordBuilder(Board().to_sfen(), metadata=metadata)
+builder.moves.append(MoveEntry("7g7f"))
+record = builder.build()
+
+assert record.metadata.black_player == "先手"
+assert record.moves[0].move.to_usi() == "7g7f"
+```
 
 ---
 

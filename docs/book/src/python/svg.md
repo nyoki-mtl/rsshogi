@@ -1,7 +1,7 @@
 # SVG 描画（`rsshogi.svg`）
 
 `rsshogi.svg` モジュールの `Svg` クラスと `Board.to_svg()` メソッドは、局面を SVG 画像として描画する機能を提供する。
-Rust コアの `Position::to_svg_with_options()` と共通の描画エンジンを使用するため、Rust と Python で同一の SVG 出力が得られる。
+生成した画像はファイルに保存でき、Jupyter Notebook ではセル内に表示できる。
 
 ```python
 from rsshogi.core import Board
@@ -87,7 +87,9 @@ board.apply_usi("7g7f")
 board.apply_usi("3c3d")
 
 sfen = board.to_sfen()
-last_move_in_u32 = board.last_move().value
+last_move = board.last_move()
+assert last_move is not None
+last_move_in_u32 = last_move.value
 
 # 保存した SFEN と Move32 の値から局面と最終手表示を復元する
 diagram = Board(sfen)
@@ -100,6 +102,8 @@ svg = diagram.to_svg(
 ```
 
 ### Jupyter Notebook で複数の局面を横並びに表示する
+
+`IPython.display` を使い、着手ごとの SVG を横に並べる。
 
 ```python
 from IPython.display import HTML, display

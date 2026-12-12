@@ -12,14 +12,16 @@
 
 | テーブル定数 | 型 | 内容 |
 | :--- | :--- | :--- |
-| `PAWN_ATTACKS` | `[SquareTable<Bitboard, 81>; 2]` | 先手と後手それぞれの歩の利き（前方 1 マス）。 |
-| `KNIGHT_ATTACKS` | `[SquareTable<Bitboard, 81>; 2]` | 先手と後手それぞれの桂馬の利き（前方 2 段、左右 1 筋の最大 2 マス）。 |
-| `SILVER_ATTACKS` | `[SquareTable<Bitboard, 81>; 2]` | 先手と後手それぞれの銀の利き（前方 3 マス + 斜め後方 2 マス）。 |
-| `GOLD_ATTACKS` | `[SquareTable<Bitboard, 81>; 2]` | 先手と後手それぞれの金および成金（と金、成香、成桂、成銀）の利き（6 マス）。 |
+| `PAWN_ATTACKS` | `SquareTable<[Bitboard; 2], 81>` | 先手と後手それぞれの歩の利き（前方 1 マス）。 |
+| `KNIGHT_ATTACKS` | `SquareTable<[Bitboard; 2], 81>` | 先手と後手それぞれの桂馬の利き（前方 2 段、左右 1 筋の最大 2 マス）。 |
+| `SILVER_ATTACKS` | `SquareTable<[Bitboard; 2], 81>` | 先手と後手それぞれの銀の利き（前方 3 マス + 斜め後方 2 マス）。 |
+| `GOLD_ATTACKS` | `SquareTable<[Bitboard; 2], 81>` | 先手と後手それぞれの金および成金（と金、成香、成桂、成銀）の利き（6 マス）。 |
 | `KING_ATTACKS` | `SquareTable<Bitboard, 81>` | 先後共通の玉の利き（周囲 8 マス）。 |
 | `CHECK_CANDIDATE_BB` | `[[[Bitboard; 2]; 7]; 81]` | 玉の位置 `king_sq` に対し、各駒種および手番が 1 手移動（成と不成を含む）で王手をかけられる移動元候補マスのマスク。 |
 
-近接駒の利き取得関数（`pawn_attacks`、`knight_attacks`、`silver_attacks`、`gold_attacks`、`king_attacks`）は、すべて上記テーブルの 1 回の配列参照（O(1)）のみで完結する。
+歩、桂、銀、金の利きはマスと陣営で、玉の利きはマスだけでテーブルを引く。
+`check_candidate_bb` の移動元候補は直接王手の上位集合で、占有による遮断や自玉の安全は別に調べる。
+飛と龍は `Bitboard::ALL`、玉は `Bitboard::EMPTY` を返し、空き王手の候補には別途 `blockers_for_king` を使う。
 
 以下のアニメーションは、`5五` に配置した先手の近接駒（歩、桂、銀、金、玉）の利きパターンを順に表示している。
 
@@ -100,13 +102,13 @@
 ## 2. 縦方向の飛び駒（香車と飛車縦）：`FILE_ATTACKS` による 9 ビット直接参照
 
 将棋の飛び駒のうち、**縦方向（同じ筋の上下移動）** は香車、飛車、龍のすべてで頻出する。
-ここで、`Bitboard` の [63+18 分割レイアウト](layout.md) が決定的な威力を発揮する。
+同じ筋のマスは [63+18 分割レイアウト](layout.md) で連続する。
 
 File-major 座標系（`sq = file * 9 + rank`）と 63+18 分割により、任意の筋 `file` の 9 マス（一段目〜九段目）は、`occupied.packed_bits()` のビット `file * 9 .. file * 9 + 9`（すなわち `p[0]` または `p[1]` 内の連続した 9 ビット）にそのまま並んでいる。
 したがって、PEXT 命令（BMI2）やマジックナンバー乗算を一切使わず、**1 回の右シフトと `0x1ff` マスクだけ** でその筋の占有状態 `file_occupied`（`0..512`）を取り出せる。
 
 ```rust
-const FILE_ATTACKS: [[u16; 512]; 9] = [ ... ]; // 9 段 × 512 通り = 9 KB
+// FILE_ATTACKS は 9 段 × 512 通りの u16 テーブル
 
 pub fn rook_file_attacks(sq: Square, occupied: Bitboard) -> Bitboard {
     let idx = sq.to_index();
@@ -114,12 +116,12 @@ pub fn rook_file_attacks(sq: Square, occupied: Bitboard) -> Bitboard {
     let rank = idx - file_start;
     let file_occupied = ((occupied.packed_bits() >> file_start) & 0x1ff) as usize;
     let file_mask = FILE_ATTACKS[rank][file_occupied] as u128;
-    Bitboard::from_u128(file_mask << file_start)
+    Bitboard::from_packed_bits(file_mask << file_start)
 }
 ```
 
-- **テーブルサイズ**：段の位置 `rank`（`0..9`）× 筋内の 9 ビット占有パターン（`2^9 = 512` 通り）× `u16`（2 バイト）= **9,216 バイト（9 KB）** であり、CPU の L1 データキャッシュ（通常 32 KB〜48 KB）に余裕をもって常駐する。
-- **香車の利き（`lance_attacks`）**：`rook_file_attacks(sq, occupied)` で得た上下両方向の縦利きに対し、手番に応じた前方マスク `LANCE_FORWARD_MASKS[color][sq]` との論理積（AND）をとるだけで求まる。
+- **テーブルサイズ**：段の位置 `rank`（`0..9`）× 筋内の 9 ビット占有パターン（`2^9 = 512` 通り）× `u16`（2 バイト）= **9,216 バイト（9 KiB）** である。
+- **香車の利き（`lance_attacks`）**：`rook_file_attacks(sq, occupied)` で得た上下両方向の縦利きに対し、手番に応じた前方マスク（`LANCE_RAY_BITS` の先後別マスク）との論理積（AND）をとるだけで求まる。
 
 ---
 
@@ -127,7 +129,7 @@ pub fn rook_file_attacks(sq: Square, occupied: Bitboard) -> Bitboard {
 
 角（斜め 4 方向）および飛車の横方向を含む全方向利きは、1 つの筋の中に収まらないため、レイ（光線）上の最初のブロッカー（遮蔽駒）をビット演算で特定する **Qugiy（Subtracting a Rook from a Blocking Piece / Hyperbola Quintessence 系）アルゴリズム** を用いている。
 
-以下の盤面は、`5五` の先手角から伸びる 4 方向の斜めレイのうち、右上（`1一`）、右下（`1九`）、左下（`9九`）は盤端まで通り、左上方向のみ `6四` の歩（赤丸）で遮断される様子を示している。
+以下の盤面は、`5五` の先手角から伸びる 4 方向の斜めレイのうち、右上（`1一`）、右下（`1九`）、左下（`9九`）は盤端まで通り、左上方向のみ `6四` の後手歩（赤丸）で止まる様子を示している。
 
 <div id="lz-tz-live-1" style="width:550px;height:510px;margin:1rem auto;border:1px solid #ddd;"></div>
 <script>
@@ -137,7 +139,7 @@ pub fn rook_file_attacks(sq: Square, occupied: Bitboard) -> Bitboard {
   const board = new ShogiBoardAdapter();
   board.mount(root);
   board.setOptions({ showHands: false });
-  board.setPositionFromSFEN('9/9/9/3P5/4B4/9/9/9/9 b - 1');
+  board.setPositionFromSFEN('9/9/9/3p5/4B4/9/9/9/9 b - 1');
   board.goTo(0);
   board.setArrows([
     { from: '5e', to: '1a', color: 'rgba(0,120,215,0.6)', width: 1.2 },
@@ -171,7 +173,7 @@ ray_bits & (blockers ^ (blockers - 1))
               : 0000_0100_1000_0000  (最初のブロッカーのマスでピタリと止まる利き)
 ```
 
-この性質を利用した `increasing_ray_attacks` は、条件分岐を一切含まない 3 つのビット演算で正方向の利きを確定させる。
+この性質を利用した `increasing_ray_attacks` は、減算と XOR で、最初の遮蔽駒を含む範囲を求める。遮蔽駒がなければ、`0.wrapping_sub(1)` が全ビット 1 となり、レイ全体が残る。
 
 ```rust
 const fn increasing_ray_attacks(ray_bits: u128, occupied_bits: u128) -> u128 {
@@ -264,31 +266,31 @@ const fn increasing_ray_attacks(ray_bits: u128, occupied_bits: u128) -> u128 {
 
 ### AVX2 による 2 方向同時レイ計算（`paired_increasing_attacks`）
 
-`x86_64` で AVX2 および SSE2 が利用可能な環境では、`attack_tables.rs` 内の SIMD 高速パスが有効になる。
+`target_arch = "x86_64"` かつ `target_feature = "avx2"` のビルドで SIMD 経路を使う。他のビルドでは各レイをスカラーの `u128` 演算で処理する。
 
-1. **SSSE3 / AVX2 シャッフルによる高速 `reverse_bits`**：
+1. **バイトシャッフルによる `reverse_bits`**：
    128 ビットのビット反転は、`_mm_shuffle_epi8`（`pshufb`）で 16 バイトの並び順を逆転させると同時に、4 ビット（ニブル）単位の 16 要素ルックアップテーブル `[0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15]` を `_mm_shuffle_epi8` で並列引きすることで、わずか数クロックで完了する。
 2. **256 ビット `__m256i` による 2 方向同時計算（`paired_increasing_attacks`）**：
    角の正方向 2 本（`ne` と `se`）や負方向 2 本（`sw_reversed` と `nw_reversed`）、あるいは飛車の正方向 2 本（`e_raw` と `s_raw`）と負方向 2 本（`n_reversed` と `w_reversed`）は、それぞれ 2 本の 128 ビットレイを 1 個の 256 ビット AVX2 レジスタ（`__m256i`）にパックして **2 方向同時に `ray & (blockers ^ (blockers - 1))` を計算** する。
-   このとき、AVX2 には 128 ビット整数単位の減算命令が存在しないため、64 ビット単位の加算 `_mm256_add_epi64(blockers, -1)` を行った上で、下位 64 ビットレーン（`p[0]`）が `0` だった場合にのみ上位 64 ビットレーン（`p[1]`）からボロー（桁借り）を引く処理を `_mm256_cmpeq_epi64(blockers, zero)` と `_mm256_slli_si256::<8>` の組み合わせで分岐なしに実現している。
+   このとき、AVX2 には 128 ビット整数単位の減算命令が存在しないため、各方向の下位レーンから `_mm256_sub_epi64` で 1 を引いた上で、下位 64 ビットレーン（`p[0]`）が `0` だった場合にのみ上位 64 ビットレーン（`p[1]`）からボロー（桁借り）を引く処理を `_mm256_cmpeq_epi64(blockers, zero)` と `_mm256_slli_si256::<8>` の組み合わせで分岐なしに実現している。
 
 ---
 
 ## 4. 飛車、角、馬、龍の利き関数の使い分け
 
-`attack_tables.rs` が提供する飛び駒の利き関数は、呼び出し元の文脈に応じて最適なアルゴリズムを選択できるよう以下の通り構成されている。
+飛び駒の利きは、必要な方向と対象の駒種に応じて計算する。
 
 | 関数名 | 計算アルゴリズム | 主な用途 |
 | :--- | :--- | :--- |
-| `lance_attacks(color, sq, occupied)` | `rook_file_attacks` + 前方マスク `LANCE_FORWARD_MASKS` | 香車の利き計算。 |
+| `lance_attacks(sq, occupied, color)` | `FILE_ATTACKS` と `LANCE_RAY_BITS` の論理積 | 香車の利き計算。 |
 | `bishop_attacks(sq, occupied)` | 正方向 2 本（`ne`, `se`）と負方向 2 本（`sw_reversed`, `nw_reversed`）を `paired_increasing_attacks` + `reverse_bits` で計算 | 角の 4 方向利き計算。 |
 | `rook_attacks(sq, occupied)` | 正方向 2 本（`e_raw`, `s_raw`）と負方向 2 本（`n_reversed`, `w_reversed`）を `paired_increasing_attacks` + `reverse_bits` で計算 | 飛車の 4 方向一括利き計算。 |
 | `rook_file_attacks(sq, occupied)` | `(occupied.packed_bits() >> file_start) & 0x1ff` による `FILE_ATTACKS` テーブル参照 | 飛車の縦方向のみの利き抽出（1 手詰めソルバの差分利き計算等）。 |
 | `rook_rank_attacks(sq, occupied)` | `rook_attacks(sq, occupied) & Bitboard::rank_mask(sq.rank())` | 飛車の横方向のみの利き抽出。 |
-| `horse_attacks(sq, occupied)` | `bishop_attacks(sq, occupied) \| king_attacks(sq)` | 馬の利き計算。 |
-| `dragon_attacks(sq, occupied)` | `rook_attacks(sq, occupied) \| king_attacks(sq)` | 龍の利き計算。 |
+| 馬の利き | `bishop_attacks(sq, occupied) \| KING_ATTACKS[sq]` | 馬の利き計算。 |
+| 龍の利き | `rook_attacks(sq, occupied) \| KING_ATTACKS[sq]` | 龍の利き計算。 |
 
-大駒の成駒である馬（`HORSE`）と龍（`DRAGON`）の利きは、専用のテーブルを持たず、元の飛び駒の利きと `king_attacks(sq)` の 1 回の論理和（OR）で合成される。
+大駒の成駒である馬（`HORSE`）と龍（`DRAGON`）の利きは、専用のテーブルを持たず、元の飛び駒の利きと `KING_ATTACKS[sq]` の 1 回の論理和（OR）で合成される。
 以下の盤面は、`5五` の龍の利きが飛車の直線利き（青矢印）と玉の斜め隣接 4 マス（オレンジ矢印）の合成で表される様子を示している。
 
 <div id="atk-dragon-demo" style="width:550px;height:510px;margin:1rem auto;border:1px solid #ddd;"></div>

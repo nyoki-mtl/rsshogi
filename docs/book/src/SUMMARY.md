@@ -1,7 +1,6 @@
 # 目次
 
 - [イントロダクション](introduction.md)
-- [全体アーキテクチャ](architecture.md)
 
 ---
 
@@ -10,14 +9,7 @@
 - [インストール](getting-started/installation.md)
 - [クイックスタート](getting-started/quickstart.md)
 - [実践レシピ集](getting-started/examples.md)
-- [1.7.6 の変更内容](getting-started/release-1.7.6.md)
-- [1.7.5 の変更内容](getting-started/release-1.7.5.md)
-- [1.7.4 の変更内容](getting-started/release-1.7.4.md)
-- [1.7.3 の変更内容](getting-started/release-1.7.3.md)
-- [1.7.2 の変更内容](getting-started/release-1.7.2.md)
-- [1.7.1 の変更内容](getting-started/release-1.7.1.md)
-- [1.7.0 への移行](getting-started/migration-1.7.md)
-- [1.6.0 の互換性と 2.0.0 への移行](getting-started/migration-1.6.md)
+- [Rust の機能とクレート構成](architecture.md)
 
 ---
 

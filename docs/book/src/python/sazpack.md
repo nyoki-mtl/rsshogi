@@ -1,7 +1,7 @@
 # SAZ2 自己対局教師データ（`rsshogi.sazpack`）
 
 `rsshogi.sazpack` は SAZ2 形式の自己対局教師データを読み書きするモジュールである。
-現行形式は version `4` であり、読み込み関数は他の版を `ValueError` として拒否する。
+読み書きするファイルの形式は SAZ2 v4 である。読み込み時に版が異なる場合は `ValueError` を送出する。
 SAZ2 は各対局の初期局面（32 バイトの `PackedSfen`）、終局結果、終局理由、入玉ルールに加えて、各手番における探索ルート、対局結果、ネットワーク生出力の WDL（勝、分、敗）分布、候補手ごとの Policy 重みと訪問数、詰み手数や残り手数などの探索テレメトリをコンパクトなバイナリとして保持する。
 
 ```python
@@ -137,7 +137,7 @@ SazGame(
 | `8` | 投了 | - | - |
 | `9` | 裁定 | - | - |
 
-`8` と `9` の終局局面には合法手が残る。
+投了や裁定を記録する際は、合法手が残る局面でも終局理由を指定できる。
 `8` は敗者側が投了した終局を表し、評価値の閾値で手番側（最後に記録された局面の手番）の負けを確定させる自己対局の打ち切りを含む。
 `9` は投了を伴わない宣言であり、引き分けを宣言した場合の `game_result` は `GameResult.DRAW_BY_ADJUDICATION` になる。
 
@@ -175,11 +175,11 @@ policy = [
 position = SazPosition(
     played="7g7f",
     root_wdl=wdl,
-    outcome_wdl=SazWdl(65535, 0, 0),
+    outcome_wdl=SazWdl(0, 65535, 0),
     raw_wdl=wdl,
     raw_mate=0,
     raw_moves_left=80,
-    plies_left=75,
+    plies_left=1,
     requested_visits=200,
     target_weight_milli=1000,
     exploration_flags=1,
@@ -188,8 +188,8 @@ position = SazPosition(
 )
 game = SazGame(
     stem="lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1",
-    game_result=GameResult.BLACK_WIN,
-    termination_reason=0,
+    game_result=GameResult.DRAW_BY_ADJUDICATION,
+    termination_reason=9,
     entering_king_rule=3,
     positions=[position],
 )
@@ -201,6 +201,8 @@ assert len(restored[0].positions[0].policy) == 2
 ```
 
 ## 関連項目
+
+- [SAZ2 バイナリ仕様](../reference/sazpack.md)
 
 - [Policy ラベル変換（`rsshogi.policy`）](policy.md)
 - [盤面管理（`Board`）](board.md)
