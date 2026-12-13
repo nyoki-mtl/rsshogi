@@ -637,7 +637,6 @@ def test_psfen_output_buffer_variants() -> None:
 @pytest.mark.parametrize(
     ("sfen", "message"),
     [
-        ("8k/9/9/9/9/9/9/9/9 b - 1", "invalid Black king square: 81"),
         (
             "4k4/9/9/9/9/9/9/GGGGG4/4K4 b - 1",
             "invalid G inventory: 5 exceeds 4",
@@ -652,6 +651,18 @@ def test_packed_sfen_encoders_reject_unrepresentable_position(
 
     with pytest.raises(ValueError, match=message):
         getattr(board, method_name)()
+
+
+@pytest.mark.parametrize("sfen", ["4k4/9/4P4/9/9/9/9/9/9 b G2r2b3g4s4n4l17p 1", "9/9/9/9/9/9/9/9/9 w - 1"])
+def test_packed_sfen_missing_kings(sfen: str) -> None:
+    board = Board(sfen)
+    packed = board.to_packed_sfen()
+    assert len(packed) == 32
+    assert board.to_psv()[:32] == packed
+    restored = Board()
+    restored.set_packed_sfen(packed)
+    assert restored.to_sfen() == board.to_sfen()
+    assert board.to_packed_sfen_flipped() == Board(board.to_sfen_flipped()).to_packed_sfen()
 
 
 def test_set_psfen_accepts_packed_sfen_ndarray() -> None:

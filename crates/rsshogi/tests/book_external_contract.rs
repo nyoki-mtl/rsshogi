@@ -21,6 +21,20 @@ fn temp_path(suffix: &str) -> PathBuf {
 }
 
 #[test]
+fn native_book_requires_both_kings_even_for_valid_packed_sfen() {
+    for sfen in ["4k4/9/4P4/9/9/9/9/9/9 b G2r2b3g4s4n4l17p 1", "9/9/9/9/9/9/9/9/9 w - 1"] {
+        let position = rsshogi::board::Position::from_sfen(sfen).unwrap();
+        let packed = position.try_to_packed_sfen().unwrap();
+        assert!(matches!(
+            NativeBookEntry::from_position(&position, vec![]),
+            Err(BookError::InvalidData(_))
+        ));
+        let entry = NativeBookEntry { key: *packed.as_bytes(), candidates: vec![] };
+        assert!(matches!(entry.position(), Err(BookError::InvalidData(_))));
+    }
+}
+
+#[test]
 fn ybb_patch_save_shares_database_patch_and_progress_contract() {
     use rsshogi::book::{
         BookCandidate, BookControl, BookDatabaseEntry, BookDatabasePatch, BookEntryMetadata,

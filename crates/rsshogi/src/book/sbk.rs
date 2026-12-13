@@ -234,7 +234,7 @@ impl SbkBook {
 
     /// 局面オブジェクトで 1 局面を検索する。
     pub fn lookup_position(&self, pos: &Position) -> Result<Option<SbkEntry>, BookError> {
-        let key = pos.try_to_packed_sfen().map_err(|error| {
+        let key = pos.try_to_book_key().map_err(|error| {
             BookError::InvalidData(format!("invalid SBK lookup position: {error}"))
         })?;
         let Ok(idx) = self.index.binary_search_by(|row| row.key.cmp_sbk_words(&key)) else {
@@ -387,7 +387,7 @@ impl SbkBook {
                         continue;
                     };
                     if !pos_synced {
-                        pos.set_packed_sfen(&key, false, ply).map_err(|err| {
+                        pos.set_book_key(&key, ply).map_err(|err| {
                             BookError::InvalidData(format!(
                                 "failed to restore SBK traversal position: {err:?}"
                             ))
@@ -465,7 +465,7 @@ impl SbkBook {
     fn entry_from_row(&self, row: &SbkLookupRow) -> Result<SbkEntry, BookError> {
         let raw = self.read_state(row.state_index)?;
         let mut pos = Position::empty();
-        pos.set_packed_sfen(&row.key, false, row.ply).map_err(|err| {
+        pos.set_book_key(&row.key, row.ply).map_err(|err| {
             BookError::InvalidData(format!("invalid SBK Packed SFEN index row: {err:?}"))
         })?;
         let sfen = pos.to_sfen(None);
@@ -1082,7 +1082,7 @@ fn write_varint(bytes: &mut Vec<u8>, mut value: u64) {
 /// SFEN は外部入力なので、`PackedSfen` で表現できない局面は panic させず
 /// [`BookError::InvalidData`] として返す。
 fn packed_sfen_of_state(pos: &Position) -> Result<PackedSfen, BookError> {
-    pos.try_to_packed_sfen().map_err(|err| {
+    pos.try_to_book_key().map_err(|err| {
         BookError::InvalidData(format!("unrepresentable sbk state position: {err:?}"))
     })
 }

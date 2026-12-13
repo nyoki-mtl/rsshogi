@@ -375,7 +375,7 @@ impl BookPosition {
     pub fn from_position(position: &Position, original_ply: Option<u32>) -> Self {
         Self {
             sfen: position.to_sfen(Some(1)),
-            packed_sfen: position.try_to_packed_sfen().ok(),
+            packed_sfen: position.try_to_book_key().ok(),
             original_ply,
         }
     }

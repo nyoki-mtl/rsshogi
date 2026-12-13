@@ -103,7 +103,7 @@ impl<'a> Plan<'a> {
             let row = row.as_ref().ok_or_else(|| invalid("unresolved SBK state"))?;
             let mut position = Position::empty();
             position
-                .set_packed_sfen(&row.key, false, row.ply)
+                .set_book_key(&row.key, row.ply)
                 .map_err(|e| BookError::InvalidData(e.to_string()))?;
             let sfen = position.to_sfen(Some(1));
             let edit = match patch.entries.get(&sfen) {
@@ -167,7 +167,7 @@ impl<'a> Plan<'a> {
             let mut position = Position::empty();
             // 辺の盤面一致だけを検査する。出力時の手数上限は check_output_plies で検査する。
             position
-                .set_packed_sfen(&row.key, false, 1)
+                .set_book_key(&row.key, 1)
                 .map_err(|e| BookError::InvalidData(e.to_string()))?;
             let mut seen = HashSet::new();
             for candidate in &raw.moves {
@@ -489,7 +489,7 @@ impl<'a> Plan<'a> {
             } else {
                 let mut position = Position::empty();
                 position
-                    .set_packed_sfen(&node.key, false, 1)
+                    .set_book_key(&node.key, 1)
                     .map_err(|e| BookError::InvalidData(e.to_string()))?;
                 position.to_sfen(Some(
                     i32::try_from(node.ply).map_err(|_| invalid("SBK ply is too large"))?,

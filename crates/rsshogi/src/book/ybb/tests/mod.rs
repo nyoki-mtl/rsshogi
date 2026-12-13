@@ -552,6 +552,14 @@ fn test_new_entry_uses_move_coordinates_from_flipped_candidates() {
     let book = open_bytes(encode(&[entry], false), YbbBookOpenOptions::new().with_flipped(true));
     let flipped = Position::from_sfen(&position.to_sfen_flipped(Some(1))).unwrap();
     let result = book.lookup_position(&flipped).unwrap().unwrap();
+    assert_eq!(
+        book.lookup_packed_sfen(flipped.to_packed_sfen(), 1).unwrap().as_ref(),
+        Some(&result)
+    );
+    assert!(matches!(
+        book.lookup_packed_sfen(PackedSfen::default(), 1),
+        Err(BookError::InvalidData(_))
+    ));
     assert!(result.flipped());
     assert_ne!(result.moves()[0].raw_move(), result.moves()[0].mv().raw());
     let mut writer = YbbWriter::new(Cursor::new(Vec::new()), 1, YbbWriteOptions::new()).unwrap();

@@ -5,6 +5,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.7.7] - 2026-12-13
+
+### Added
+
+- PackedSfen と PSV で片玉・無玉を扱えるようにした。両玉のある局面の既存のバイト列は変わらない。片玉・無玉のデータを他の実装と交換するには、双方が玉欄の拡張に対応している必要がある。
+- Rust の PackedSfen に、手番を読む `turn()` と、圧縮済み局面を先後反転する `try_flipped()` を追加した。
+
+### Changed
+
+- YBB の圧縮キーを先後反転して照会する際、局面の履歴と利きの再構築を省く。Native Book、SBK、YBB の圧縮キーは両玉を要求する。
+
+### Documentation
+
+- マニュアル全章を現行仕様に合わせて整理した。版ごとの変更は CHANGELOG に記録し、旧版向けの移行手順を `docs/migrations/` に移した。
+
 ## [1.7.6] - 2026-12-12
 
 ### Added
@@ -853,7 +868,8 @@ identical to 1.0.0.
 
 - The standard and AVX2 Python distributions are mutually exclusive because both provide the same import package.
 
-[Unreleased]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.6...HEAD
+[Unreleased]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.7...HEAD
+[1.7.7]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.6...v1.7.7
 [1.7.6]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.4...v1.7.5
 [1.7.4]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.3...v1.7.4

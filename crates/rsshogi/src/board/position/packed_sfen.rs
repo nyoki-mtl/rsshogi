@@ -203,6 +203,24 @@ impl PackedSfen {
         &self.data
     }
 
+    /// 先頭バイトの最下位ビットから手番を返す。局面の妥当性は検査しない。
+    #[must_use]
+    pub const fn turn(&self) -> Color {
+        if self.data[0] & 1 == 0 { Color::BLACK } else { Color::WHITE }
+    }
+
+    /// 盤面を 180 度回転し、駒色、持ち駒、手番を入れ替えて再符号化する。
+    ///
+    /// SFEN 文字列を経由せず、持ち駒と駒箱は通常の出力順にそろえる。
+    ///
+    /// # Errors
+    ///
+    /// 玉位置、駒の符号、駒数などが不正な場合は復号または符号化のエラーを返す。
+    pub fn try_flipped(&self) -> Result<Self, PackedSfenError> {
+        let (turn, board, hands) = self.decode_state()?;
+        Position::flipped_parts_for_serialization(&board, hands, turn, 0).try_to_packed_sfen()
+    }
+
     pub fn cmp_bytes(&self, other: &Self) -> Ordering {
         self.data.cmp(&other.data)
     }
@@ -227,30 +245,38 @@ impl PackedSfen {
         self.to_le_u32_words().cmp(&other.to_le_u32_words())
     }
 
-    fn decode_state(&self) -> Result<(Color, BoardArray, [Hand; Color::COUNT]), PackedSfenError> {
-        let mut reader = BitReader::new(&self.data);
-        let side = if reader.read_one_bit()? { Color::WHITE } else { Color::BLACK };
-        let black_king = reader.read_n_bits(7)?;
-        if black_king >= Square::COUNT as u16 {
-            return Err(PackedSfenError::InvalidKingSquare {
-                color: Color::BLACK,
-                square: black_king,
-            });
-        }
-        let white_king = reader.read_n_bits(7)?;
-        if white_king >= Square::COUNT as u16 {
-            return Err(PackedSfenError::InvalidKingSquare {
-                color: Color::WHITE,
-                square: white_king,
-            });
-        }
-        if black_king == white_king {
-            return Err(PackedSfenError::InvalidPieceCode);
-        }
+    pub(crate) const fn king_fields(&self) -> [u8; 2] {
+        [self.data[0] >> 1, self.data[1] & 0x7f]
+    }
 
+    fn decode_state(&self) -> Result<(Color, BoardArray, [Hand; Color::COUNT]), PackedSfenError> {
+        let side = self.turn();
+        let [black_king, white_king] = self.king_fields();
         let mut board = BoardArray::empty();
-        board.set(Square::new(black_king as i8), Piece::from_parts(Color::BLACK, PieceType::KING));
-        board.set(Square::new(white_king as i8), Piece::from_parts(Color::WHITE, PieceType::KING));
+        let mut data = self.data;
+        let start = 15 - u8::from(black_king >= 81) - u8::from(white_king >= 81);
+        let mut bit = start - 8;
+        // 不在の玉欄に退避したビットを先手、後手の順に盤面列の直前へ戻す。
+        for (color, field) in [(Color::BLACK, black_king), (Color::WHITE, white_king)] {
+            match field {
+                0..=80 => {
+                    let square = Square::new(field as i8);
+                    if !board.get(square).is_empty() {
+                        return Err(PackedSfenError::InvalidPieceCode);
+                    }
+                    board.set(square, Piece::from_parts(color, PieceType::KING));
+                }
+                81..=82 => {
+                    data[1] = (data[1] & !(1 << bit)) | ((field - 81) << bit);
+                    bit += 1;
+                }
+                _ => {
+                    return Err(PackedSfenError::InvalidKingSquare { color, square: field.into() });
+                }
+            }
+        }
+        let mut reader = BitReader::new(&data);
+        reader.read_n_bits(start)?;
         let mut inventory = [0u8; 7];
         let mut hand_counts = [[0u8; 7]; Color::COUNT];
         for raw in 0..Square::COUNT {
@@ -356,6 +382,9 @@ impl PackedSfenSink for PositionSink {
 impl Position {
     /// 局面を PackedSfen に変換する。
     ///
+    /// 片玉と無玉では、不在の玉欄に 81 と盤面の先頭ビットの和を格納する。
+    /// この拡張に未対応の読み手には双玉の局面だけを渡す。
+    ///
     /// # Panics
     ///
     /// 玉位置または駒の総数が PackedSfen の表現可能範囲外の場合に panic する。
@@ -386,27 +415,16 @@ impl Position {
     pub fn try_to_packed_sfen(&self) -> Result<PackedSfen, PackedSfenError> {
         let black_king = self.king_square(Color::BLACK);
         let white_king = self.king_square(Color::WHITE);
-        if !black_king.is_valid() {
-            return Err(PackedSfenError::InvalidKingSquare {
-                color: Color::BLACK,
-                square: black_king.raw() as u16,
-            });
-        }
-        if !white_king.is_valid() {
-            return Err(PackedSfenError::InvalidKingSquare {
-                color: Color::WHITE,
-                square: white_king.raw() as u16,
-            });
-        }
-        if black_king == white_king {
+        if black_king == white_king && black_king.is_valid() {
             return Err(PackedSfenError::InvalidPieceCode);
         }
 
         let mut packed = PackedSfen::default();
         let mut writer = BitWriter::new(&mut packed.data);
-        writer.write_one_bit(self.turn() == Color::WHITE);
-        writer.write_n_bits(black_king.raw() as u16, 7);
-        writer.write_n_bits(white_king.raw() as u16, 7);
+        // 玉が 1 枚欠けるごとに空き升が 1 ビット増える。玉欄の末尾を一時的に使う。
+        let start =
+            15 - u8::from(black_king == Square::NONE) - u8::from(white_king == Square::NONE);
+        writer.write_n_bits(0, start);
         let mut used = [0u32; 7];
         for raw in 0..Square::COUNT {
             let square = Square::new(raw as i8);
@@ -481,6 +499,16 @@ impl Position {
         if writer.cursor() != 256 {
             return Err(PackedSfenError::InvalidCursor);
         }
+        let mut fields = [black_king.raw() as u8, white_king.raw() as u8];
+        let mut bit = start - 8;
+        for field in &mut fields {
+            if *field == Square::NONE.raw() as u8 {
+                *field += (packed.data[1] >> bit) & 1;
+                bit += 1;
+            }
+        }
+        packed.data[0] = (fields[0] << 1) | u8::from(self.turn() == Color::WHITE);
+        packed.data[1] = (packed.data[1] & 0x80) | fields[1];
         Ok(packed)
     }
 

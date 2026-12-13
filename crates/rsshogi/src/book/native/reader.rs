@@ -357,7 +357,7 @@ impl NativeBook {
     /// 候補手だけを取得する。コメント本文は読まない。
     pub fn get(&self, position: &Position) -> Result<Option<NativeBookEntry>, BookError> {
         let key = *position
-            .try_to_packed_sfen()
+            .try_to_book_key()
             .map_err(|err| BookError::InvalidData(err.to_string()))?
             .as_bytes();
         self.get_key(key)
@@ -386,7 +386,7 @@ impl NativeBook {
             return Ok(None);
         };
         entry.key = *position
-            .try_to_packed_sfen()
+            .try_to_book_key()
             .map_err(|err| BookError::InvalidData(err.to_string()))?
             .as_bytes();
         for candidate in &mut entry.candidates {
@@ -650,7 +650,7 @@ impl NativeBook {
     /// コメントを含む1局面を取得する。
     pub fn record(&self, position: &Position) -> Result<Option<NativeBookPosition>, BookError> {
         let key = *position
-            .try_to_packed_sfen()
+            .try_to_book_key()
             .map_err(|err| BookError::InvalidData(err.to_string()))?
             .as_bytes();
         self.record_key(key)
@@ -701,7 +701,7 @@ impl NativeBook {
         mv: Option<crate::types::Move>,
     ) -> Result<Option<String>, BookError> {
         let key = *position
-            .try_to_packed_sfen()
+            .try_to_book_key()
             .map_err(|error| BookError::InvalidData(error.to_string()))?
             .as_bytes();
         match self.delta.get(&key) {

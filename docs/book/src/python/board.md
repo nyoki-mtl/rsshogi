@@ -140,7 +140,8 @@ NumPy の構造化配列との連携手順は [NumPy 連携](numpy.md) を参照
   - `game_result`：必須引数（`None` は `ValueError`）。`GameResult`（引き分け系、先手勝ち系、後手勝ち系の各定数）、文字列（`"DRAW"`、`"BLACK_WIN"`、`"WHITE_WIN"`、大文字小文字不問）、または HCPE 数値コード（`0`：引き分け、`1`：先手勝ち、`2`：後手勝ち）を指定する。
 
 > [!WARNING]
-> 片玉、玉なし、または標準枚数を超える駒を含む局面は `PackedSfen` および `HuffmanCodedPos` では表現できず、変換時に `ValueError` を送出する。
+> `PackedSfen` と PSV は片玉と無玉にも対応する。これらの局面を読むには、玉欄の 81 と 82 を解釈できる実装が必要になる。
+> `HuffmanCodedPos` と定跡の圧縮キーは双玉に限る。標準枚数を超える駒を含む局面はどちらの圧縮形式でも変換時に `ValueError` になる。
 
 ```python
 import numpy as np

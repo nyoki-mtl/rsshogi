@@ -211,7 +211,7 @@ impl<'a> Import<'a> {
         })?;
         validate_moves(&position, moves)
             .map_err(|error| input_error(input_index, Some(sfen), error))?;
-        match position.try_to_packed_sfen() {
+        match position.try_to_book_key() {
             Ok(packed) => Ok(Some(*packed.as_bytes())),
             Err(reason) if self.options.skip_unencodable_positions => {
                 self.record_loss(
