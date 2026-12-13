@@ -59,7 +59,7 @@ cargo add rsshogi
 
 ```toml
 [dependencies]
-rsshogi = "1.7.6"
+rsshogi = "1.7.7"
 ```
 
 ### 用途別の Feature フラグ指定
@@ -69,11 +69,11 @@ rsshogi = "1.7.6"
 
 | 用途 | `Cargo.toml` の設定例 |
 |---|---|
-| 盤面、合法手、1 手詰め | `rsshogi = "1.7.6"` |
-| 128 ビットの Zobrist キーと定跡の参照 | `rsshogi = { version = "1.7.6", features = ["hash-128", "book"] }` |
-| 棋譜変換、定跡構築、学習データの入出力 | `rsshogi = { version = "1.7.6", features = ["records", "book"] }` |
-| Policy ラベルの変換 | `rsshogi = { version = "1.7.6", features = ["policy-labels"] }` |
-| 局面検証と SVG 描画 | `rsshogi = { version = "1.7.6", features = ["validation", "svg"] }` |
+| 盤面、合法手、1 手詰め | `rsshogi = "1.7.7"` |
+| 128 ビットの Zobrist キーと定跡の参照 | `rsshogi = { version = "1.7.7", features = ["hash-128", "book"] }` |
+| 棋譜変換、定跡構築、学習データの入出力 | `rsshogi = { version = "1.7.7", features = ["records", "book"] }` |
+| Policy ラベルの変換 | `rsshogi = { version = "1.7.7", features = ["policy-labels"] }` |
+| 局面検証と SVG 描画 | `rsshogi = { version = "1.7.7", features = ["validation", "svg"] }` |
 
 機能と依存関係の対応は [Cargo Feature フラグ一覧](../architecture.md#cargo-feature-フラグ一覧)で確認できます。
 
@@ -84,7 +84,7 @@ Git リポジトリのソースを使うときは `git` を指定します。
 
 ```toml
 [dependencies]
-rsshogi = { git = "https://github.com/nyoki-mtl/rsshogi", tag = "v1.7.6", features = ["records"] }
+rsshogi = { git = "https://github.com/nyoki-mtl/rsshogi", tag = "v1.7.7", features = ["records"] }
 ```
 
 ## 次のステップ

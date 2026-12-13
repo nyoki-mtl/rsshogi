@@ -1,8 +1,8 @@
-use super::Position;
+use super::{BoardArray, Ply, Position};
 use crate::board::bitboard_set::BitboardSet;
 use crate::types::{
-    AperyMove32, Color, File, MOVE_END, MOVE_NONE, MOVE_NULL, MOVE_RESIGN, MOVE_WIN, Move, Move32,
-    Piece, PieceType, Rank, Square,
+    AperyMove32, Color, File, Hand, MOVE_END, MOVE_NONE, MOVE_NULL, MOVE_RESIGN, MOVE_WIN, Move,
+    Move32, Piece, PieceType, Rank, Square,
 };
 
 fn square_from_csa(s: &str) -> Option<Square> {
@@ -238,9 +238,19 @@ impl Position {
     /// 出力に必要な盤面・持ち駒・手番・玉位置だけを設定する。
     /// bitboard と state stack は局面に同期しないので、指し手を適用する用途には使わない。
     pub(in crate::board) fn flipped_for_serialization(&self) -> Self {
+        Self::flipped_parts_for_serialization(&self.board, self.hands, self.turn(), self.ply)
+    }
+
+    /// 復号直後の盤面からも、出力に必要な状態だけを反転する。
+    pub(super) fn flipped_parts_for_serialization(
+        board: &BoardArray,
+        hands: [Hand; Color::COUNT],
+        turn: Color,
+        ply: Ply,
+    ) -> Self {
         let mut flipped = Self::empty();
 
-        for (sq, piece) in self.board.iter() {
+        for (sq, piece) in board.iter() {
             if piece.is_empty() {
                 continue;
             }
@@ -251,10 +261,10 @@ impl Position {
             }
         }
 
-        flipped.hands[Color::BLACK.to_index()] = self.hands[Color::WHITE.to_index()];
-        flipped.hands[Color::WHITE.to_index()] = self.hands[Color::BLACK.to_index()];
-        flipped.set_side_to_move(self.turn().flip());
-        flipped.ply = self.ply;
+        flipped.hands[Color::BLACK.to_index()] = hands[Color::WHITE.to_index()];
+        flipped.hands[Color::WHITE.to_index()] = hands[Color::BLACK.to_index()];
+        flipped.set_side_to_move(turn.flip());
+        flipped.ply = ply;
         flipped
     }
 

@@ -134,7 +134,7 @@ fn size_overflow() -> BookError {
 fn key_description(key: PackedSfen) -> String {
     let mut position = Position::empty();
     let sfen = position
-        .set_packed_sfen(&key, false, 1)
+        .set_book_key(&key, 1)
         .map(|()| position.to_sfen(Some(1)))
         .unwrap_or_else(|_| "unavailable".to_owned());
     format!("key={:02x?}, sfen={sfen}", key.as_bytes())

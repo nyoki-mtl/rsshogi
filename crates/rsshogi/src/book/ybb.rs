@@ -568,13 +568,9 @@ impl YbbBook {
         if !self.options.flipped() {
             return Ok(None);
         }
-        let mut position = Position::empty();
-        position.set_packed_sfen(&packed_sfen, false, ply).map_err(|error| {
-            BookError::InvalidData(format!("invalid YBB PackedSfen lookup key: {error}"))
-        })?;
-        let flipped = position.try_to_packed_sfen_flipped().map_err(|error| {
-            BookError::InvalidData(format!("cannot flip YBB lookup key: {error}"))
-        })?;
+        let flipped = packed_sfen.require_book_kings().and_then(|key| key.try_flipped()).map_err(
+            |error| BookError::InvalidData(format!("invalid YBB PackedSfen lookup key: {error}")),
+        )?;
         self.lookup(flipped, ply, true)
     }
 
@@ -1108,7 +1104,7 @@ fn database_ybb_entry(
     let position = Position::from_sfen(entry.position().sfen())
         .map_err(|error| BookError::InvalidData(format!("invalid YBB position: {error}")))?;
     let packed_sfen = position
-        .try_to_packed_sfen()
+        .try_to_book_key()
         .map_err(|error| BookError::InvalidData(format!("unencodable YBB position: {error}")))?;
     let ply = entry
         .position()
@@ -1179,7 +1175,7 @@ fn is_valid_raw_move(raw: u16) -> bool {
 }
 
 fn packed_sfen_for_lookup(pos: &Position, description: &str) -> Result<PackedSfen, BookError> {
-    pos.try_to_packed_sfen().map_err(|error| {
+    pos.try_to_book_key().map_err(|error| {
         BookError::InvalidData(format!("invalid YBB lookup {description}: {error}"))
     })
 }

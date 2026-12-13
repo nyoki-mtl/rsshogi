@@ -89,38 +89,58 @@ fn test_decode_into_matches_position_state_with_and_without_mirror() {
 #[test]
 fn test_packed_sfen_rejects_invalid_king_square() {
     let mut data = [0u8; 32];
-    let value = 81u16 << 1;
+    let value = 83u16 << 1;
     data[0] = (value & 0xff) as u8;
     data[1] = (value >> 8) as u8;
     let packed = PackedSfen::from_bytes(data);
 
+    assert_eq!(
+        packed.try_flipped(),
+        Err(PackedSfenError::InvalidKingSquare { color: Color::BLACK, square: 83 })
+    );
     let mut sink = TestPackedSfenSink::default();
     assert_eq!(
         packed.decode_into(false, &mut sink),
-        Err(PackedSfenError::InvalidKingSquare { color: Color::BLACK, square: 81 })
+        Err(PackedSfenError::InvalidKingSquare { color: Color::BLACK, square: 83 })
     );
     assert_eq!(
         Position::sfen_unpack(&packed),
-        Err(PackedSfenError::InvalidKingSquare { color: Color::BLACK, square: 81 })
+        Err(PackedSfenError::InvalidKingSquare { color: Color::BLACK, square: 83 })
     );
 }
 
 #[test]
-fn test_packed_sfen_encoder_rejects_missing_king() {
-    let cases = [
-        (
-            "8k/9/9/9/9/9/9/9/9 b - 1",
-            PackedSfenError::InvalidKingSquare { color: Color::BLACK, square: 81 },
-        ),
-        (
-            "9/9/9/9/9/9/9/9/K8 b - 1",
-            PackedSfenError::InvalidKingSquare { color: Color::WHITE, square: 81 },
-        ),
-    ];
-
-    for (sfen, expected) in cases {
-        let position = Position::from_sfen(sfen).expect("one-king sfen should parse");
-        assert_eq!(position.try_to_packed_sfen(), Err(expected));
+fn packed_sfen_missing_kings_preserve_payload_and_turn() {
+    for turn in ["b", "w"] {
+        for (middle, black, white) in [("4k4", 81, 40), ("4K4", 40, 81), ("9", 81, 81)] {
+            // 1 一の歩は先頭が 10、1 二の歩は空き升に続いて 01 になる。
+            for (top, first, second) in
+                [("9/9", 0, 0), ("8P/9", 1, 0), ("9/8P", 0, 1), ("8L/9", 1, 1)]
+            {
+                let sfen = format!("{top}/9/9/{middle}/9/9/9/9 {turn} R2Pbs 1");
+                let pos = Position::from_sfen(&sfen).unwrap();
+                let packed = pos.try_to_packed_sfen().unwrap();
+                let expected_black = if black == 81 { 81 + first } else { black };
+                let expected_white = if white != 81 {
+                    white
+                } else if black == 81 {
+                    81 + second
+                } else {
+                    81 + first
+                };
+                assert_eq!(packed.data[0] & 1, u8::from(turn == "w"));
+                assert_eq!(packed.data[0] >> 1, expected_black);
+                assert_eq!(packed.data[1] & 127, expected_white);
+                let mut restored = Position::empty();
+                restored.set_packed_sfen(&packed, false, 1).unwrap();
+                assert_eq!(restored.to_sfen(None), pos.to_sfen(None));
+                restored.set_packed_sfen(&packed, true, 1).unwrap();
+                assert_eq!(restored.board, mirror_board(&pos.board));
+                let flipped = packed.try_flipped().unwrap();
+                assert_eq!(flipped, pos.to_packed_sfen_flipped());
+                assert_eq!(flipped.try_flipped().unwrap(), packed);
+            }
+        }
     }
 }
 
@@ -318,6 +338,8 @@ fn test_packed_sfen_psv_samples_match_cshogi() {
         let packed_sfen = PackedSfen { data: sample.packed };
         let unpacked = Position::sfen_unpack(&packed_sfen).expect("packed sfen should unpack");
         let pos = crate::board::position_from_sfen(sample.sfen).expect("sample sfen should parse");
+        assert_eq!(packed_sfen.turn(), pos.turn());
+        assert_eq!(packed_sfen.try_flipped().unwrap(), pos.to_packed_sfen_flipped());
         let expected_unpacked = position_from_parts(pos.board, pos.hands, pos.turn(), 0);
         assert_eq!(unpacked, expected_unpacked.to_sfen(None), "PSV unpack mismatch at index {idx}");
         let pos = crate::board::position_from_sfen(sample.sfen).expect("sample sfen should parse");
@@ -344,6 +366,27 @@ struct PsvSample {
 }
 
 #[test]
+fn packed_sfen_flip_swaps_hands_and_preserves_missing_material() {
+    let original = Position::from_sfen("8k/1+P7/9/9/9/9/9/9/K8 w R2Pbs 23").unwrap();
+    let expected = Position::from_sfen("8k/9/9/9/9/9/9/7+p1/K8 b BSr2p 23").unwrap();
+    let packed = original.to_packed_sfen();
+    let flipped = packed.try_flipped().unwrap();
+    assert_eq!(flipped, expected.to_packed_sfen());
+    assert_eq!(flipped.turn(), Color::BLACK);
+    assert_eq!(flipped.try_flipped().unwrap(), packed);
+}
+
+#[test]
+fn packed_sfen_flip_rejects_invalid_payload_even_with_readable_turn() {
+    let mut data = [0u8; 32];
+    data[0] = 1;
+    data[1] = 1;
+    let packed = PackedSfen::from_bytes(data);
+    assert_eq!(packed.turn(), Color::WHITE);
+    assert!(packed.try_flipped().is_err());
+}
+
+#[test]
 fn packed_sfen_flipped_matches_the_sfen_flip_rule() {
     const SFENS: &[&str] = &[
         "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1",
@@ -356,6 +399,11 @@ fn packed_sfen_flipped_matches_the_sfen_flip_rule() {
         let expected = Position::from_sfen(&pos.to_sfen_flipped(None)).expect("valid flipped sfen");
 
         assert_eq!(pos.to_packed_sfen_flipped(), expected.to_packed_sfen());
+        let packed = pos.to_packed_sfen();
+        let flipped = packed.try_flipped().unwrap();
+        assert_eq!(flipped, expected.to_packed_sfen());
+        assert_eq!(flipped.turn(), pos.turn().flip());
+        assert_eq!(flipped.try_flipped().unwrap(), packed);
 
         let unpacked = Position::sfen_unpack(&pos.to_packed_sfen_flipped())
             .expect("flipped packed sfen unpacks");

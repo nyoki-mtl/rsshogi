@@ -123,7 +123,7 @@ impl NativeBookEntry {
         mut candidates: Vec<NativeCandidate>,
     ) -> Result<Self, BookError> {
         let packed = position
-            .try_to_packed_sfen()
+            .try_to_book_key()
             .map_err(|error| BookError::InvalidData(format!("invalid native position: {error}")))?;
         candidates.sort_unstable_by_key(|candidate| candidate.mv.raw());
         let entry = Self { key: *packed.as_bytes(), candidates };
@@ -143,10 +143,10 @@ impl NativeBookEntry {
 
     fn restore_position(&self, position: &mut Position) -> Result<(), BookError> {
         position
-            .set_packed_sfen(&PackedSfen::from_bytes(self.key), false, 1)
+            .set_book_key(&PackedSfen::from_bytes(self.key), 1)
             .map_err(|error| BookError::InvalidData(format!("invalid native key: {error}")))?;
         let packed = position
-            .try_to_packed_sfen()
+            .try_to_book_key()
             .map_err(|error| BookError::InvalidData(format!("invalid native key: {error}")))?;
         if packed.as_bytes() != &self.key {
             return Err(BookError::InvalidData("noncanonical native key".into()));

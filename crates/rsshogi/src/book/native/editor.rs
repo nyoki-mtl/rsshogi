@@ -18,7 +18,7 @@ use crate::types::Move;
 
 fn key(position: &Position) -> Result<[u8; 32], BookError> {
     Ok(*position
-        .try_to_packed_sfen()
+        .try_to_book_key()
         .map_err(|error| BookError::InvalidData(error.to_string()))?
         .as_bytes())
 }
