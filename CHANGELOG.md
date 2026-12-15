@@ -5,6 +5,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.7.8] - 2026-12-15
+
+### Added
+
+- SAZ2 v5 形式に対応し、対局ペイロード末尾に着手 Q セクション（`best_index`、`best_q`、`played_q`、`best_draw`、`best_moves_left` および欠測ビットマップ）を格納できるようにした。v4（着手 Q 未採取）と v5（着手 Q 採取あり、全局面欠測・0 局面を含む）を区別し、v5 の対局ペイロード部は v4 とバイト一致する。
+- Rust の `records::formats::sazpack` に `SAZPACK_SELFPLAY_MOVE_Q_VERSION`、`SazSelfplayChunkError`（`SazChunkError`）、`SazSelfplayMoveQ`（`SazMoveQ`）、`SazSelfplayChunk`（`SazChunk`）、`IndexedSazSelfplayChunk`（`IndexedSazChunk`）、および v5 書き出し・v4/v5 両対応の読み取り関数（`serialize_chunk_with_move_q`、`deserialize_chunk_with_move_q`、`deserialize_chunk_indexed_with_move_q`）を追加した。既存の v4 型・エラー型・関数は変更しない。
+- Python の `rsshogi.sazpack` に `SazMoveQ`、`SazChunk`、`write_sazpack_with_move_q`、`write_sazpack_file_with_move_q`、`decode_sazpack_with_move_q`、`decode_sazpack_file_with_move_q` を追加した。
+
+### Changed
+
+- Python の `decode_sazpack` と `decode_sazpack_file` は、SAZ2 v4 に加えて v5 も受理するようにした。v5 チャンクでは着手 Q セクションも検証したうえで対局一覧のみを返す。着手 Q を取得する場合は `decode_sazpack_with_move_q` / `decode_sazpack_file_with_move_q` を使う。
+- Python の SAZ2 ファイル読み書き関数で、`str` や `os.PathLike` に加えて `bytes` / `bytearray` パスも受け付けるようにした。
+
+### Documentation
+
+- `docs/book/src/reference/sazpack.md`、`docs/book/src/python/sazpack.md`、および `docs/book/src/reference/formats/training-binaries.md` を SAZ2 v4 / v5 仕様に合わせて更新した。
+
 ## [1.7.7] - 2026-12-13
 
 ### Added
@@ -868,7 +885,8 @@ identical to 1.0.0.
 
 - The standard and AVX2 Python distributions are mutually exclusive because both provide the same import package.
 
-[Unreleased]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.7...HEAD
+[Unreleased]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.8...HEAD
+[1.7.8]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.7...v1.7.8
 [1.7.7]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.6...v1.7.7
 [1.7.6]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/nyoki-mtl/rsshogi/compare/v1.7.4...v1.7.5

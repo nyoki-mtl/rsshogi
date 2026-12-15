@@ -12,7 +12,7 @@
 | `PackedSfenValue` (PSV) | 40 バイト固定 | 1 局面 | `Move` (`u16`) | やねうら王系の NNUE 教師データ。Python API の勝敗コードは後述。 |
 | `PACK` | 可変長 | 1 対局 | `AperyMove` (`u16`) | ScriptCollection 互換の対局圧縮形式（開始局面 + 手順と評価値 + 終局結果）。 |
 | [`SBINPACK` (`SBN2`)](../sbinpack.md) | 可変長（チャンク / チェーン） | 連続局面列 | 合法手インデックス (ULEB128) | Stockfish binpack の将棋版。合法手順序と評価値差分による高圧縮ストリーム。 |
-| [`SAZPACK` (`SAZ2` v4)](../sazpack.md) | 可変長（チャンク） | 1 対局 + 局面列 | `Move` (`u16`) | AlphaZero 型 MCTS 自己対局の WDL、探索統計、疎な方策（policy）分布の保存。 |
+| [`SAZPACK` (`SAZ2` v4 / v5)](../sazpack.md) | 可変長（チャンク） | 1 対局 + 局面列（+ v5 着手 Q） | `Move` (`u16`) | AlphaZero 型 MCTS 自己対局の WDL、探索統計、疎な方策（policy）分布、および v5 の着手 Q の保存。 |
 
 > [!IMPORTANT]
 > `HuffmanCodedPos`（32 バイト）と `PackedSfen`（32 バイト）はバイト長が同じであるが、ビット配置とハフマン符号表が完全に異なる別形式である。一方のバイト列を他方のデコーダに入力することはできない。
