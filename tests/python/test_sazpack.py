@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import struct
 from pathlib import Path
 
 import pytest
@@ -300,3 +301,96 @@ def test_sazpack_rejects_a_version_three_chunk() -> None:
     data[4] = 3
     with pytest.raises(ValueError, match="version"):
         saz.decode_sazpack(bytes(data))
+
+
+def test_sazpack_move_q_roundtrip(tmp_path: Path) -> None:
+    saz = rsshogi.sazpack
+    game = _fixture_game()
+    best = saz.SazMoveQ(
+        best_index=2,
+        best_q=0.75,
+        played_q=-0.0,
+        best_draw=0.125,
+        best_moves_left=32.5,
+    )
+    data = saz.write_sazpack_with_move_q((game, game), ((best, None), (None, None)))
+    path = tmp_path / "move-q.saz"
+    saz.write_sazpack_file_with_move_q(bytearray(str(path).encode()), [game, game], [[best, None], [None, None]])
+    assert path.read_bytes() == data
+    assert data[4] == 5
+    v4_data = saz.write_sazpack([game, game])
+    assert data[5 : len(v4_data)] == v4_data[5:]
+
+    for chunk in (
+        saz.decode_sazpack_with_move_q(bytearray(data)),
+        saz.decode_sazpack_file_with_move_q(str(path).encode()),
+    ):
+        assert isinstance(chunk, saz.SazChunk)
+        assert saz.write_sazpack(chunk.games) == v4_data
+        assert chunk.move_q is not None
+        first, second = chunk.move_q
+        assert first[1] is None
+        assert second == [None, None]
+        record = first[0]
+        assert isinstance(record, saz.SazMoveQ)
+        assert record.best_index == 2
+        assert record.best_q == 0.75
+        assert struct.pack("<f", record.played_q) == b"\x00\x00\x00\x80"
+        assert record.best_draw == 0.125
+        assert record.best_moves_left == 32.5
+        with pytest.raises(AttributeError):
+            record.best_index = 0
+        with pytest.raises(AttributeError):
+            chunk.move_q = None
+
+    assert saz.write_sazpack(saz.decode_sazpack(data)) == v4_data
+    assert saz.write_sazpack(saz.decode_sazpack_file(path)) == v4_data
+
+
+def test_sazpack_move_q_distinguishes_v4_from_all_missing_v5(tmp_path: Path) -> None:
+    saz = rsshogi.sazpack
+    game = _fixture_game()
+    path = tmp_path / "v4.saz"
+    saz.write_sazpack_file(str(path), [game])
+    assert path.read_bytes()[4] == 4
+    assert saz.decode_sazpack_file_with_move_q(str(path)).move_q is None
+    assert saz.decode_sazpack_with_move_q(saz.write_sazpack([game])).move_q is None
+    missing = saz.write_sazpack_with_move_q([game], [[None, None]])
+    assert saz.decode_sazpack_with_move_q(missing).move_q == [[None, None]]
+    assert saz.decode_sazpack_with_move_q(saz.write_sazpack_with_move_q([], [])).move_q == []
+
+
+@pytest.mark.parametrize(
+    ("position_count", "best_index", "best_q", "message"),
+    [
+        (1, 0, 0.5, "position count mismatch"),
+        (2, 3, 0.5, "best_index out of range"),
+        (2, 0, float("nan"), "non-finite move-q value"),
+    ],
+)
+def test_sazpack_move_q_writers_reject_invalid_values(
+    tmp_path: Path, position_count: int, best_index: int, best_q: float, message: str
+) -> None:
+    saz = rsshogi.sazpack
+    games = [_fixture_game()]
+    move_q = [[saz.SazMoveQ(best_index, best_q, 0.25, 0.0, 10.0)] + [None] * (position_count - 1)]
+    path = tmp_path / "invalid.saz"
+    with pytest.raises(ValueError, match=message):
+        saz.write_sazpack_with_move_q(games, move_q)
+    with pytest.raises(ValueError, match=message):
+        saz.write_sazpack_file_with_move_q(str(path), games, move_q)
+    assert not path.exists()
+
+
+def test_sazpack_all_decoders_validate_move_q_section(tmp_path: Path) -> None:
+    saz = rsshogi.sazpack
+    data = bytearray(saz.write_sazpack_with_move_q([_fixture_game()], [[None, None]]))
+    data[-1] = 0x80
+    path = tmp_path / "invalid.saz"
+    path.write_bytes(data)
+    for decode in (saz.decode_sazpack_with_move_q, saz.decode_sazpack):
+        with pytest.raises(ValueError, match="non-zero move-q bitmap padding"):
+            decode(data)
+    for decode_file in (saz.decode_sazpack_file_with_move_q, saz.decode_sazpack_file):
+        with pytest.raises(ValueError, match="non-zero move-q bitmap padding"):
+            decode_file(str(path))
